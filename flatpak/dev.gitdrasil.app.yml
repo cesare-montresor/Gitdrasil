@@ -3,6 +3,7 @@ runtime: org.gnome.Platform
 runtime-version: '47'
 sdk: org.gnome.Sdk
 command: gitdrasil
+appstream-compose: false
 
 finish-args:
   - --share=ipc

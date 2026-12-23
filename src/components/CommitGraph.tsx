@@ -2,19 +2,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowDown,
+  ArrowUp,
   Check,
+  ChevronRight,
   Copy,
+  FileDown,
   FolderOpen,
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
   GitMerge,
   Globe,
+  Link2,
+  ListOrdered,
+  Pencil,
   RotateCcw,
   Tag,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { GraphRow, RepoState } from '../git/types';
+import { getLinearChildrenOfCommit } from '../git/engine';
 
 interface CommitGraphProps {
   repo: RepoState;
@@ -34,6 +43,12 @@ interface CommitGraphProps {
   onCherryPick: (sha: string) => void;
   onRevertCommit: (sha: string) => void;
   onResetToCommit: (sha: string, mode: 'soft' | 'mixed' | 'hard') => void;
+  onEditCommitMessage: (sha: string) => void;
+  onDropCommit: (sha: string) => void;
+  onMoveCommit: (sha: string, direction: 'up' | 'down') => void;
+  onInteractiveRebase: (baseCommitId: string) => void;
+  onCreatePatch: (sha: string) => void;
+  onCopyCommitLink: (sha: string) => void;
   onBrowseCommit: (sha: string) => void;
   onCopySha: (sha: string) => void;
   onOpenConflictResolver: () => void;
@@ -93,6 +108,12 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   onCherryPick,
   onRevertCommit,
   onResetToCommit,
+  onEditCommitMessage,
+  onDropCommit,
+  onMoveCommit,
+  onInteractiveRebase,
+  onCreatePatch,
+  onCopyCommitLink,
   onBrowseCommit,
   onCopySha,
   onOpenConflictResolver,
@@ -102,20 +123,29 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   dateFormat = 'relative',
 }) => {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [resetSubmenuOpen, setResetSubmenuOpen] = useState(false);
   const [dragOverRowId, setDragOverRowId] = useState<string | null>(null);
   const [dropPrompt, setDropPrompt] = useState<DropPromptState | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const close = () => setContextMenu(null);
-    window.addEventListener('click', close);
-    window.addEventListener('keydown', (e) => {
+    const close = () => {
+      setContextMenu(null);
+      setResetSubmenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setContextMenu(null);
+        setResetSubmenuOpen(false);
         setDropPrompt(null);
       }
-    });
-    return () => window.removeEventListener('click', close);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
   }, []);
 
   const graphColWidth = Math.max(72, GRAPH_PAD_X * 2 + Math.max(1, maxLanes) * LANE_SPACING);
@@ -208,9 +238,10 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                   if (row.type !== 'commit') return;
                   e.preventDefault();
                   onSelectRow(row.id);
+                  setResetSubmenuOpen(false);
                   setContextMenu({
-                    x: Math.min(e.clientX, window.innerWidth - 230),
-                    y: Math.min(e.clientY, window.innerHeight - 310),
+                    x: Math.min(e.clientX, window.innerWidth - 280),
+                    y: Math.max(12, Math.min(e.clientY, window.innerHeight - 480)),
                     row,
                   });
                 }}
@@ -485,135 +516,253 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
       </div>
 
       {/* Right-Click Context Menu */}
-      {contextMenu && contextMenu.row.commit && (
-        <div
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-56 py-1.5 rounded-lg bg-white dark:bg-[#1E2433] border border-[#CBD5E1] dark:border-[#343E54] shadow-xl text-xs"
-        >
-          <div className="px-3 py-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 border-b border-[#E2E8F0] dark:border-[#2A3245] mb-1 truncate">
-            {contextMenu.row.commit.shortId} · {contextMenu.row.commit.summary}
+      {contextMenu && contextMenu.row.commit && (() => {
+        const targetCommit = contextMenu.row.commit;
+        const linearChildren = getLinearChildrenOfCommit(repo, targetCommit.id);
+        const branchTargetLabel = activeBranch || 'HEAD';
+        const openSubLeft = contextMenu.x + 260 + 250 > window.innerWidth;
+        const closeMenu = () => {
+          setContextMenu(null);
+          setResetSubmenuOpen(false);
+        };
+
+        return (
+          <div
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-64 py-1.5 rounded-lg bg-[var(--surface-panel)] border border-[var(--border-subtle)] shadow-2xl text-xs"
+          >
+            <div className="px-3 py-1 text-[11px] font-mono text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1 truncate">
+              {targetCommit.shortId} · {targetCommit.summary}
+            </div>
+
+            {contextMenu.row.localBranches.map((b) =>
+              b !== activeBranch ? (
+                <React.Fragment key={`ctx-${b}`}>
+                  <ContextItem
+                    icon={<GitBranch className="w-3.5 h-3.5" />}
+                    label={`Checkout '${b}'`}
+                    onClick={() => {
+                      onCheckoutBranch(b);
+                      closeMenu();
+                    }}
+                  />
+                  {activeBranch && (
+                    <>
+                      <ContextItem
+                        icon={<GitMerge className="w-3.5 h-3.5" />}
+                        label={`Merge '${b}' into '${activeBranch}'`}
+                        onClick={() => {
+                          onMergeBranch(b);
+                          closeMenu();
+                        }}
+                      />
+                      <ContextItem
+                        icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
+                        label={`Rebase '${activeBranch}' onto '${b}'`}
+                        onClick={() => {
+                          onRebaseBranch(b);
+                          closeMenu();
+                        }}
+                      />
+                    </>
+                  )}
+                </React.Fragment>
+              ) : null
+            )}
+
+            <ContextItem
+              icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
+              label="Checkout this commit"
+              onClick={() => {
+                onCheckoutCommit(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />}
+              label="Browse repository at this commit"
+              onClick={() => {
+                onBrowseCommit(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            <ContextItem
+              icon={<GitBranchPlus className="w-3.5 h-3.5" />}
+              label="Create branch here"
+              onClick={() => {
+                onCreateBranchAt(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<GitMerge className="w-3.5 h-3.5" />}
+              label="Cherry-pick commit"
+              onClick={() => {
+                onCherryPick(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+
+            {/* Nested Reset Submenu (Soft / Mixed / Hard) */}
+            <div
+              className="relative"
+              onMouseEnter={() => setResetSubmenuOpen(true)}
+              onMouseLeave={() => setResetSubmenuOpen(false)}
+            >
+              <button
+                type="button"
+                onClick={() => setResetSubmenuOpen((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Undo2 className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                  <span className="truncate">Reset {branchTargetLabel} to this commit</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 opacity-60 shrink-0" />
+              </button>
+
+              {resetSubmenuOpen && (
+                <div
+                  className={`absolute top-0 ${
+                    openSubLeft ? 'right-full mr-1' : 'left-full ml-1'
+                  } w-64 py-1.5 rounded-lg bg-[var(--surface-panel)] border border-[var(--border-subtle)] shadow-2xl z-50`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetToCommit(contextMenu.row.id, 'soft');
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
+                  >
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      Soft — keep all changes
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetToCommit(contextMenu.row.id, 'mixed');
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
+                  >
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      Mixed — keep working copy, reset index
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetToCommit(contextMenu.row.id, 'hard');
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-rose-500/12 transition-colors"
+                  >
+                    <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                      Hard — discard all changes
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <ContextItem
+              icon={<RotateCcw className="w-3.5 h-3.5" />}
+              label="Revert commit"
+              onClick={() => {
+                onRevertCommit(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            {linearChildren.length > 0 && (
+              <ContextItem
+                icon={<ListOrdered className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />}
+                label={`Interactive Rebase ${linearChildren.length} child${linearChildren.length === 1 ? '' : 'ren'} of ${targetCommit.shortId}`}
+                onClick={() => {
+                  onInteractiveRebase(contextMenu.row.id);
+                  closeMenu();
+                }}
+              />
+            )}
+            <ContextItem
+              icon={<Pencil className="w-3.5 h-3.5" />}
+              label="Edit commit message"
+              onClick={() => {
+                onEditCommitMessage(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<Trash2 className="w-3.5 h-3.5 text-rose-500" />}
+              label="Drop commit"
+              danger
+              onClick={() => {
+                onDropCommit(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<ArrowUp className="w-3.5 h-3.5" />}
+              label="Move commit up"
+              onClick={() => {
+                onMoveCommit(contextMenu.row.id, 'up');
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<ArrowDown className="w-3.5 h-3.5" />}
+              label="Move commit down"
+              onClick={() => {
+                onMoveCommit(contextMenu.row.id, 'down');
+                closeMenu();
+              }}
+            />
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            <ContextItem
+              icon={<Copy className="w-3.5 h-3.5" />}
+              label="Copy commit SHA"
+              onClick={() => {
+                onCopySha(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<Link2 className="w-3.5 h-3.5" />}
+              label="Copy link to commit on remote"
+              onClick={() => {
+                onCopyCommitLink(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<FileDown className="w-3.5 h-3.5" />}
+              label="Create patch from commit"
+              onClick={() => {
+                onCreatePatch(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
+            <ContextItem
+              icon={<Tag className="w-3.5 h-3.5" />}
+              label="Create tag here"
+              onClick={() => {
+                onCreateTagAt(contextMenu.row.id);
+                closeMenu();
+              }}
+            />
           </div>
-
-          {contextMenu.row.localBranches.map((b) =>
-            b !== activeBranch ? (
-              <React.Fragment key={`ctx-${b}`}>
-                <ContextItem
-                  icon={<GitBranch className="w-3.5 h-3.5" />}
-                  label={`Checkout '${b}'`}
-                  onClick={() => {
-                    onCheckoutBranch(b);
-                    setContextMenu(null);
-                  }}
-                />
-                {activeBranch && (
-                  <>
-                    <ContextItem
-                      icon={<GitMerge className="w-3.5 h-3.5" />}
-                      label={`Merge '${b}' into '${activeBranch}'`}
-                      onClick={() => {
-                        onMergeBranch(b);
-                        setContextMenu(null);
-                      }}
-                    />
-                    <ContextItem
-                      icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
-                      label={`Rebase '${activeBranch}' onto '${b}'`}
-                      onClick={() => {
-                        onRebaseBranch(b);
-                        setContextMenu(null);
-                      }}
-                    />
-                  </>
-                )}
-              </React.Fragment>
-            ) : null
-          )}
-
-          <ContextItem
-            icon={<FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />}
-            label="Browse repository at this commit"
-            onClick={() => {
-              onBrowseCommit(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-          <ContextItem
-            icon={<GitBranchPlus className="w-3.5 h-3.5" />}
-            label="Create branch here"
-            onClick={() => {
-              onCreateBranchAt(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-          <ContextItem
-            icon={<Tag className="w-3.5 h-3.5" />}
-            label="Create tag here"
-            onClick={() => {
-              onCreateTagAt(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-          <ContextItem
-            icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
-            label="Checkout commit (detached)"
-            onClick={() => {
-              onCheckoutCommit(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-
-          <div className="my-1 border-t border-[#E2E8F0] dark:border-[#2A3245]" />
-
-          <ContextItem
-            icon={<GitMerge className="w-3.5 h-3.5" />}
-            label="Cherry-pick commit"
-            onClick={() => {
-              onCherryPick(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-          <ContextItem
-            icon={<RotateCcw className="w-3.5 h-3.5" />}
-            label="Revert commit"
-            onClick={() => {
-              onRevertCommit(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-
-          <div className="my-1 border-t border-[#E2E8F0] dark:border-[#2A3245]" />
-
-          <ContextItem
-            icon={<Undo2 className="w-3.5 h-3.5" />}
-            label="Reset HEAD here (Mixed)"
-            onClick={() => {
-              onResetToCommit(contextMenu.row.id, 'mixed');
-              setContextMenu(null);
-            }}
-          />
-          <ContextItem
-            icon={<Undo2 className="w-3.5 h-3.5 text-rose-500" />}
-            label="Reset HEAD here (Hard)"
-            danger
-            onClick={() => {
-              onResetToCommit(contextMenu.row.id, 'hard');
-              setContextMenu(null);
-            }}
-          />
-
-          <div className="my-1 border-t border-[#E2E8F0] dark:border-[#2A3245]" />
-
-          <ContextItem
-            icon={<Copy className="w-3.5 h-3.5" />}
-            label="Copy full SHA"
-            onClick={() => {
-              onCopySha(contextMenu.row.id);
-              setContextMenu(null);
-            }}
-          />
-        </div>
-      )}
+        );
+      })()}
 
       {/* Drag-and-Drop Branch Operation Modal */}
       {dropPrompt && (
