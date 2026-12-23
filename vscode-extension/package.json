@@ -1,0 +1,160 @@
+{
+  "name": "gitdrasil-vscode",
+  "displayName": "Gitdrasil — Visual Git & File History",
+  "description": "Visual Git commit graph, grouped remote branches, and summarized single-file Git history right in the VS Code sidebar.",
+  "version": "0.2.0",
+  "publisher": "gitdrasil",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "gitdrasil",
+    "file history",
+    "commit graph",
+    "branches",
+    "diff"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "watch": "npm run build -- --watch",
+    "typecheck": "tsc --noEmit",
+    "package": "npm run build && vsce package --allow-missing-repository"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gitdrasil",
+          "title": "Gitdrasil",
+          "icon": "media/gitdrasil-sidebar.svg"
+        }
+      ]
+    },
+    "views": {
+      "gitdrasil": [
+        {
+          "id": "gitdrasil.fileHistory",
+          "name": "Active File History"
+        },
+        {
+          "id": "gitdrasil.repoOverview",
+          "name": "Branches & Commits"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gitdrasil.refresh",
+        "title": "Gitdrasil: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitdrasil.openFileHistorySummary",
+        "title": "Gitdrasil: View Summarized File History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "gitdrasil.openCommitGraph",
+        "title": "Gitdrasil: Open Commit Graph",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "gitdrasil.diffCommit",
+        "title": "Gitdrasil: Compare Commit with Parent",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "gitdrasil.diffWithHead",
+        "title": "Gitdrasil: Compare Commit with Current File",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gitdrasil.restoreRevision",
+        "title": "Gitdrasil: Restore File to This Revision",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gitdrasil.checkoutBranch",
+        "title": "Gitdrasil: Checkout Branch",
+        "icon": "$(git-branch)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gitdrasil.openFileHistorySummary",
+          "when": "view == gitdrasil.fileHistory",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitdrasil.refresh",
+          "when": "view == gitdrasil.fileHistory",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gitdrasil.openCommitGraph",
+          "when": "view == gitdrasil.repoOverview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitdrasil.refresh",
+          "when": "view == gitdrasil.repoOverview",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gitdrasil.diffCommit",
+          "when": "view == gitdrasil.fileHistory && viewItem == fileHistoryCommit",
+          "group": "inline@1"
+        },
+        {
+          "command": "gitdrasil.diffWithHead",
+          "when": "view == gitdrasil.fileHistory && viewItem == fileHistoryCommit",
+          "group": "inline@2"
+        },
+        {
+          "command": "gitdrasil.restoreRevision",
+          "when": "view == gitdrasil.fileHistory && viewItem == fileHistoryCommit",
+          "group": "gitdrasil@3"
+        },
+        {
+          "command": "gitdrasil.checkoutBranch",
+          "when": "view == gitdrasil.repoOverview && viewItem == localBranch",
+          "group": "inline@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gitdrasil.openFileHistorySummary",
+          "group": "navigation@99"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "gitdrasil.openFileHistorySummary",
+          "when": "!explorerResourceIsFolder",
+          "group": "navigation@99"
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  }
+}

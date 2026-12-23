@@ -1,0 +1,6 @@
+{
+  "name": "Keel — Open-Source Git Client",
+  "description": "An open-source visual Git client inspired by GitKraken featuring an interactive commit graph, hunk staging, 3-way merge conflict resolution, drag-and-drop branch operations, and an integrated Git terminal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
