@@ -18,10 +18,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup shared Node environment
+      - name: Setup shared Node & Rust environment
         uses: ./.github/actions/setup-gitdrasil-env
         with:
           install-npm: 'true'
+          setup-rust: 'true'
+          rust-cache-key: 'ci-linux-x64'
 
       - name: Verify VERSION matches all manifests
         run: npm run version:verify
@@ -31,6 +33,17 @@ jobs:
           npm run lint
           npm test
           npm run build
+
+      - name: Install Linux Tauri system libraries & run Rust cargo check
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config
+          cargo check --manifest-path src-tauri/Cargo.toml
 
       - name: Typecheck & build VS Code extension
         working-directory: vscode-extension

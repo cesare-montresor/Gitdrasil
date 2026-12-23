@@ -339,10 +339,11 @@ jobs:
     needs: [plan, build-clients, build-vscode-extension]
     if: >-
       always() &&
+      needs.plan.result == 'success' &&
       needs.plan.outputs.should_stop != 'true' &&
       needs.plan.outputs.need_release_publish == 'true' &&
-      !contains(needs.*.result, 'failure') &&
-      !contains(needs.*.result, 'cancelled')
+      (needs.plan.outputs.need_clients != 'true' || needs.build-clients.result == 'success') &&
+      (needs.plan.outputs.need_vscode != 'true' || needs.build-vscode-extension.result == 'success')
     runs-on: ubuntu-22.04
 
     steps:
@@ -471,7 +472,7 @@ jobs:
       needs.plan.outputs.should_stop != 'true' &&
       needs.plan.outputs.need_marketplaces == 'true' &&
       needs.plan.result == 'success' &&
-      (needs.publish-release.result == 'success' || needs.publish-release.result == 'skipped')
+      (needs.publish-release.result == 'success' || (needs.plan.outputs.need_release_publish != 'true' && needs.publish-release.result == 'skipped'))
     runs-on: ubuntu-22.04
 
     steps:
@@ -567,7 +568,7 @@ jobs:
       needs.plan.outputs.should_stop != 'true' &&
       needs.plan.outputs.need_pages == 'true' &&
       needs.plan.result == 'success' &&
-      (needs.publish-release.result == 'success' || needs.publish-release.result == 'skipped')
+      (needs.publish-release.result == 'success' || (needs.plan.outputs.need_release_publish != 'true' && needs.publish-release.result == 'skipped'))
     runs-on: ubuntu-22.04
     environment:
       name: github-pages

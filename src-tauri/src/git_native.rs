@@ -147,18 +147,18 @@ pub fn inspect_local_repo(repo_path: &str) -> Result<NativeRepoSnapshot, String>
         .unwrap_or("repository")
         .to_string();
 
-    let head = repo.head().ok();
-    let current_branch = head.as_ref().and_then(|h| {
-        if h.is_branch() {
-            h.shorthand().map(|s| s.to_string())
-        } else {
-            None
+    let (current_branch, head_commit_id) = match repo.head() {
+        Ok(head) => {
+            let branch = if head.is_branch() {
+                head.shorthand().map(|s| s.to_string())
+            } else {
+                None
+            };
+            let commit_id = head.target().map(|oid| oid.to_string());
+            (branch, commit_id)
         }
-    });
-    let head_commit_id = head
-        .as_ref()
-        .and_then(|h| h.target())
-        .map(|oid| oid.to_string());
+        Err(_) => (None, None),
+    };
 
     // Collect remotes and origin URL
     let remotes: Vec<String> = repo
