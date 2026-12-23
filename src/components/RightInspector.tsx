@@ -8,6 +8,7 @@ import {
   Copy,
   FileCode2,
   FilePlus2,
+  Folder,
   FolderOpen,
   GitBranchPlus,
   GitCommitHorizontal,
@@ -25,7 +26,7 @@ import {
 } from 'lucide-react';
 import { FileChange, FileStatus, RepoState } from '../git/types';
 import { diffTrees, computeRawDiff, computeFileDiff } from '../git/diff';
-import { getCommitDiff, getWorkingChanges } from '../git/engine';
+import { getCommitDiff, getProactiveConflictFiles, getWorkingChanges } from '../git/engine';
 import { getHeadCommitId } from '../git/graphLayout';
 import {
   AiProviderBackend,
@@ -53,6 +54,7 @@ interface RightInspectorProps {
   activeDiffPath: string | null;
   aiBackend: AiProviderBackend;
   commitStyle: CommitStyle;
+  proactiveConflictDetection?: boolean;
   onOpenAiSettings: () => void;
   onNotify: (msg: string, ok?: boolean) => void;
   onOpenWorkingTree: () => void;
@@ -98,6 +100,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   activeDiffPath,
   aiBackend,
   commitStyle,
+  proactiveConflictDetection = true,
   onOpenAiSettings,
   onNotify,
   onOpenWorkingTree,
@@ -128,6 +131,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [body, setBody] = useState('');
   const [amend, setAmend] = useState(false);
   const [showAllFiles, setShowAllFiles] = useState(false);
+  const [commitFileView, setCommitFileView] = useState<'path' | 'tree'>('path');
+  const [commitViewAllFiles, setCommitViewAllFiles] = useState(false);
   const [creatingFile, setCreatingFile] = useState(false);
   const [newFilePath, setNewFilePath] = useState('');
   const [generatingCommit, setGeneratingCommit] = useState(false);
@@ -519,62 +524,168 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
         </div>
 
-        {/* Changed Files in Commit */}
+        {/* Changed Files / Full Commit Tree */}
         <div className="flex-1 overflow-y-auto p-3">
-          <div className="flex items-center justify-between text-xs mb-2 px-1">
+          <div className="flex items-center justify-between gap-2 text-xs mb-2 px-1">
             <span className="font-semibold text-slate-600 dark:text-slate-400">
-              Changed Files ({files.length})
+              {commitViewAllFiles
+                ? `All Files (${Object.keys(commit.files).length})`
+                : `Changed Files (${files.length})`}
             </span>
             <span className="font-mono text-[11px] tabular-nums">
               <span className="text-emerald-600 dark:text-emerald-400">+{totalAdds}</span>{' '}
               <span className="text-rose-600 dark:text-rose-400">-{totalDels}</span>
             </span>
           </div>
-          <div className="space-y-0.5">
-            {files.map((ch) => (
-              <div
-                key={ch.path}
-                onClick={() =>
-                  onOpenDiff({
-                    source: 'commit',
-                    path: ch.path,
-                    oldContent: ch.oldContent,
-                    newContent: ch.newContent,
-                    status: ch.status,
-                    commitId: commit.id,
-                  })
-                }
-                className={`group w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs text-left cursor-pointer transition-colors ${
-                  activeDiffPath === ch.path
-                    ? 'bg-teal-600/15 text-slate-900 dark:text-slate-100'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#202636]'
+
+          {/* Path | Tree + View all files bar */}
+          <div className="flex items-center justify-between gap-2 px-1 mb-2.5 pb-2 border-b border-[var(--border-subtle)]">
+            <div className="inline-flex rounded-md border border-[var(--border-subtle)] overflow-hidden text-[11px]">
+              <button
+                type="button"
+                onClick={() => setCommitFileView('path')}
+                className={`px-2 py-0.5 font-medium transition-colors ${
+                  commitFileView === 'path'
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-[var(--surface-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <StatusGlyph status={ch.status} />
-                  <span className="font-mono text-[12px] truncate">{ch.path}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono text-[11px] tabular-nums group-hover:hidden">
-                    <span className="text-emerald-600 dark:text-emerald-400">+{ch.additions}</span>{' '}
-                    <span className="text-rose-600 dark:text-rose-400">-{ch.deletions}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenFileHistory(ch.path);
-                    }}
-                    title={`View summarized history of ${ch.path}`}
-                    className="hidden group-hover:flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-white dark:bg-[#242C3E] border border-[#CBD5E1] dark:border-[#364056] text-slate-700 dark:text-slate-200 hover:border-teal-500"
-                  >
-                    <History className="w-3 h-3 text-teal-600 dark:text-teal-400" />
-                    <span>History</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+                Path
+              </button>
+              <button
+                type="button"
+                onClick={() => setCommitFileView('tree')}
+                className={`px-2 py-0.5 font-medium transition-colors ${
+                  commitFileView === 'tree'
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-[var(--surface-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Tree
+              </button>
+            </div>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={commitViewAllFiles}
+                onChange={(e) => setCommitViewAllFiles(e.target.checked)}
+                className="rounded border-slate-400 text-teal-600 focus:ring-teal-500"
+              />
+              <span>View all files</span>
+            </label>
           </div>
+
+          {(() => {
+            const changeByPath = new Map(files.map((f) => [f.path, f]));
+            const displayedPaths = commitViewAllFiles
+              ? Array.from(new Set([...Object.keys(commit.files), ...files.map((f) => f.path)])).sort()
+              : files.map((f) => f.path);
+
+            const renderCommitFileRow = (filePath: string, displayLabel: string, indentPx = 0) => {
+              const ch = changeByPath.get(filePath);
+              const content = commit.files[filePath] ?? '';
+              return (
+                <div
+                  key={filePath}
+                  style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                  onClick={() =>
+                    onOpenDiff(
+                      ch
+                        ? {
+                            source: 'commit',
+                            path: ch.path,
+                            oldContent: ch.oldContent,
+                            newContent: ch.newContent,
+                            status: ch.status,
+                            commitId: commit.id,
+                          }
+                        : {
+                            source: 'commit',
+                            path: filePath,
+                            oldContent: content,
+                            newContent: content,
+                            status: 'modified',
+                            commitId: commit.id,
+                          }
+                    )
+                  }
+                  className={`group w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs text-left cursor-pointer transition-colors ${
+                    activeDiffPath === filePath
+                      ? 'bg-teal-600/15 text-slate-900 dark:text-slate-100'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#202636]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {ch ? (
+                      <StatusGlyph status={ch.status} />
+                    ) : (
+                      <FileCode2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
+                    <span className="font-mono text-[12px] truncate">{displayLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {ch && (
+                      <span className="font-mono text-[11px] tabular-nums group-hover:hidden">
+                        <span className="text-emerald-600 dark:text-emerald-400">+{ch.additions}</span>{' '}
+                        <span className="text-rose-600 dark:text-rose-400">-{ch.deletions}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenFileHistory(filePath);
+                      }}
+                      title={`View summarized history of ${filePath}`}
+                      className="hidden group-hover:flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-white dark:bg-[#242C3E] border border-[#CBD5E1] dark:border-[#364056] text-slate-700 dark:text-slate-200 hover:border-teal-500"
+                    >
+                      <History className="w-3 h-3 text-teal-600 dark:text-teal-400" />
+                      <span>History</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            };
+
+            if (commitFileView === 'path') {
+              return (
+                <div className="space-y-0.5">
+                  {displayedPaths.map((p) => renderCommitFileRow(p, p))}
+                </div>
+              );
+            }
+
+            // Tree view grouped by folder path
+            const groups = new Map<string, string[]>();
+            for (const p of displayedPaths) {
+              const slashIdx = p.lastIndexOf('/');
+              const dir = slashIdx === -1 ? '(root)' : p.slice(0, slashIdx);
+              const list = groups.get(dir) ?? [];
+              list.push(p);
+              groups.set(dir, list);
+            }
+            const sortedDirs = Array.from(groups.keys()).sort((a, b) =>
+              a === '(root)' ? -1 : b === '(root)' ? 1 : a.localeCompare(b)
+            );
+
+            return (
+              <div className="space-y-2">
+                {sortedDirs.map((dir) => (
+                  <div key={dir} className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-mono text-[var(--text-muted)]">
+                      <Folder className="w-3 h-3 text-teal-600/80 dark:text-teal-400/80 shrink-0" />
+                      <span className="truncate">{dir}</span>
+                    </div>
+                    {(groups.get(dir) ?? []).map((fp) => {
+                      const baseName = fp.includes('/') ? fp.slice(fp.lastIndexOf('/') + 1) : fp;
+                      return renderCommitFileRow(fp, baseName, 16);
+                    })}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       </aside>
     );
@@ -582,6 +693,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   // --- MODE 4: WIP / WORKING DIRECTORY & COMMIT COMPOSER ---
   const { unstaged, staged } = getWorkingChanges(repo);
+  const proactiveConflict =
+    proactiveConflictDetection && !repo.mergeState?.inProgress
+      ? getProactiveConflictFiles(repo)
+      : null;
   const conflictList = repo.mergeState?.inProgress
     ? Object.values(repo.mergeState.conflicts)
     : [];
@@ -744,6 +859,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
         ) : (
           <>
+            {/* Proactive Conflict Prevention Notice */}
+            {proactiveConflict && (
+              <div className="p-3 bg-amber-500/8 border-b border-amber-500/25">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Potential conflict with {proactiveConflict.targetBranch}</span>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                  {proactiveConflict.files.length} file
+                  {proactiveConflict.files.length === 1 ? '' : 's'} also changed on{' '}
+                  <span className="font-mono">{proactiveConflict.targetBranch}</span>:{' '}
+                  <span className="font-mono text-[var(--text-primary)]">
+                    {proactiveConflict.files.slice(0, 3).join(', ')}
+                    {proactiveConflict.files.length > 3 ? '…' : ''}
+                  </span>
+                </p>
+              </div>
+            )}
+
             {/* Merge Conflicts Section */}
             {conflictList.length > 0 && (
               <div className="p-3 bg-amber-500/6">

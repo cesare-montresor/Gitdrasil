@@ -16,6 +16,10 @@ export interface UserSettings {
   autoFetchMinutes: 0 | 1 | 5 | 15;
   defaultCloneDir: string;
   externalEditor: 'vscode' | 'cursor' | 'zed' | 'neovim' | 'jetbrains';
+  keepSubmodulesUpToDate: boolean;
+  rememberTabs: boolean;
+  deleteOrigFilesAfterMerge: boolean;
+  proactiveConflictDetection: boolean;
 
   // UI Customization & Theme Templates
   theme: 'dark' | 'light';
@@ -38,6 +42,13 @@ export interface UserSettings {
   pruneOnFetch: boolean;
   gpgSignCommits: boolean;
   gpgKeyId: string;
+
+  // Repo-Specific Preferences
+  repoEncoding: 'utf-8' | 'utf-16le' | 'iso-8859-1';
+  gitflowEnabled: boolean;
+  gitflowFeaturePrefix: string;
+  gitflowReleasePrefix: string;
+  lfsAutoTrack: boolean;
 
   // SSH
   sshKeyType: 'ed25519' | 'rsa';
@@ -90,6 +101,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoFetchMinutes: 5,
   defaultCloneDir: '~/Projects',
   externalEditor: 'vscode',
+  keepSubmodulesUpToDate: true,
+  rememberTabs: true,
+  deleteOrigFilesAfterMerge: false,
+  proactiveConflictDetection: true,
 
   theme: 'dark',
   activeTemplateId: 'gitdrasil-nordic',
@@ -110,6 +125,12 @@ export const DEFAULT_SETTINGS: UserSettings = {
   pruneOnFetch: true,
   gpgSignCommits: false,
   gpgKeyId: '',
+
+  repoEncoding: 'utf-8',
+  gitflowEnabled: false,
+  gitflowFeaturePrefix: 'feature/',
+  gitflowReleasePrefix: 'release/',
+  lfsAutoTrack: false,
 
   sshKeyType: 'ed25519',
   sshKeyPath: '~/.ssh/id_ed25519',

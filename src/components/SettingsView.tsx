@@ -68,11 +68,13 @@ export type SettingsTabId =
   | 'ssh'
   | 'terminal'
   | 'desktop'
-  | 'shortcuts';
+  | 'shortcuts'
+  | 'repo-config';
 
 interface SettingsViewProps {
   initialTab: SettingsTabId;
   initialIntegrationSubTab?: GitProviderId | 'ai';
+  activeRepoName?: string;
   settings: UserSettings;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onResetSettings: () => void;
@@ -81,15 +83,19 @@ interface SettingsViewProps {
   onExit: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
-  { id: 'general', label: 'General', icon: <Sliders className="w-4 h-4" /> },
-  { id: 'ui', label: 'UI Customization', icon: <Palette className="w-4 h-4" /> },
-  { id: 'git-config', label: 'Git Config', icon: <GitBranch className="w-4 h-4" /> },
-  { id: 'integrations', label: 'Integrations', icon: <Cloud className="w-4 h-4" /> },
-  { id: 'ssh', label: 'SSH & Signing', icon: <KeyRound className="w-4 h-4" /> },
-  { id: 'terminal', label: 'Editor & Terminal', icon: <Terminal className="w-4 h-4" /> },
-  { id: 'desktop', label: 'Desktop App (Tauri)', icon: <Laptop className="w-4 h-4" /> },
-  { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: <Keyboard className="w-4 h-4" /> },
+const NAV_ITEMS: Array<{ id: SettingsTabId; label: string; keywords: string; icon: React.ReactNode }> = [
+  { id: 'general', label: 'General', keywords: 'branch fetch clone editor submodules tabs conflict orig', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'ui', label: 'UI Customization', keywords: 'theme dark light palette template colors graph diff font', icon: <Palette className="w-4 h-4" /> },
+  { id: 'git-config', label: 'Git Config', keywords: 'user name email pull rebase prune gpg signing', icon: <GitBranch className="w-4 h-4" /> },
+  { id: 'integrations', label: 'Integrations', keywords: 'github gitlab bitbucket gitea self-hosted oauth ai gemini', icon: <Cloud className="w-4 h-4" /> },
+  { id: 'ssh', label: 'SSH & Signing', keywords: 'ssh key ed25519 rsa agent host config', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'terminal', label: 'Editor & Terminal', keywords: 'shell zsh bash fish powershell tab size font', icon: <Terminal className="w-4 h-4" /> },
+  { id: 'desktop', label: 'Desktop App & Releases', keywords: 'tauri download dmg exe msi deb rpm appimage flatpak vsix', icon: <Laptop className="w-4 h-4" /> },
+  { id: 'shortcuts', label: 'Keyboard Shortcuts', keywords: 'keys hotkeys palette undo redo', icon: <Keyboard className="w-4 h-4" /> },
+];
+
+const REPO_NAV_ITEMS: Array<{ id: SettingsTabId; label: string; keywords: string; icon: React.ReactNode }> = [
+  { id: 'repo-config', label: 'Encoding, Gitflow & LFS', keywords: 'encoding utf gitflow hooks lfs sparse conflict prevention repo', icon: <ShieldCheck className="w-4 h-4" /> },
 ];
 
 const SHORTCUTS = [
@@ -108,6 +114,7 @@ const SHORTCUTS = [
 export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab,
   initialIntegrationSubTab = 'github',
+  activeRepoName = 'Current Repo',
   settings,
   onUpdateSettings,
   onResetSettings,
@@ -116,6 +123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExit,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [settingsSearch, setSettingsSearch] = useState('');
   const [integrationSubTab, setIntegrationSubTab] = useState<GitProviderId | 'ai'>(
     initialIntegrationSubTab
   );
@@ -546,7 +554,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex-1 flex min-h-0 overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
       {/* GitKraken-Style Left Preferences Navigation Rail */}
       <aside className="w-[248px] shrink-0 h-full flex flex-col bg-[var(--surface-sidebar)] border-r border-[var(--border-subtle)] select-none">
-        <div className="p-3 border-b border-[var(--border-subtle)]">
+        <div className="p-3 border-b border-[var(--border-subtle)] space-y-2.5">
           <button
             type="button"
             onClick={onExit}
@@ -555,29 +563,107 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ArrowLeft className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
             <span>Exit Preferences</span>
           </button>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={settingsSearch}
+              onChange={(e) => {
+                const q = e.target.value;
+                setSettingsSearch(q);
+                const lower = q.trim().toLowerCase();
+                if (lower) {
+                  const firstMatch = [...NAV_ITEMS, ...REPO_NAV_ITEMS].find(
+                    (it) =>
+                      it.label.toLowerCase().includes(lower) ||
+                      it.keywords.toLowerCase().includes(lower)
+                  );
+                  if (firstMatch) setActiveTab(firstMatch.id);
+                }
+              }}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              className="w-full h-8 pl-8 pr-2.5 text-xs rounded-md bg-[var(--surface-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-teal-500"
+            />
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-2.5 h-9 px-3 rounded-md text-xs font-medium transition-colors text-left ${
-                  isActive
-                    ? 'bg-teal-600/14 text-teal-700 dark:text-teal-300 font-semibold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#1E2434] hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <span className={isActive ? 'text-teal-600 dark:text-teal-400' : 'opacity-70'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </button>
+          {(() => {
+            const q = settingsSearch.trim().toLowerCase();
+            const filteredGlobal = NAV_ITEMS.filter(
+              (item) =>
+                !q ||
+                item.label.toLowerCase().includes(q) ||
+                item.keywords.toLowerCase().includes(q)
             );
-          })}
+            const filteredRepo = REPO_NAV_ITEMS.filter(
+              (item) =>
+                !q ||
+                item.label.toLowerCase().includes(q) ||
+                item.keywords.toLowerCase().includes(q)
+            );
+
+            return (
+              <>
+                {filteredGlobal.map((item) => {
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full flex items-center gap-2.5 h-9 px-3 rounded-md text-xs font-medium transition-colors text-left ${
+                        isActive
+                          ? 'bg-teal-600/14 text-teal-700 dark:text-teal-300 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#1E2434] hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <span className={isActive ? 'text-teal-600 dark:text-teal-400' : 'opacity-70'}>
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                {filteredRepo.length > 0 && (
+                  <div className="pt-4 mt-3 border-t border-[var(--border-subtle)] space-y-0.5">
+                    <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
+                      Repo: {activeRepoName}
+                    </div>
+                    {filteredRepo.map((item) => {
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setActiveTab(item.id)}
+                          className={`w-full flex items-center gap-2.5 h-9 px-3 rounded-md text-xs font-medium transition-colors text-left ${
+                            isActive
+                              ? 'bg-teal-600/14 text-teal-700 dark:text-teal-300 font-semibold'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#1E2434] hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          <span className={isActive ? 'text-teal-600 dark:text-teal-400' : 'opacity-70'}>
+                            {item.icon}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {filteredGlobal.length === 0 && filteredRepo.length === 0 && (
+                  <div className="px-3 py-4 text-xs text-[var(--text-muted)]">
+                    No settings match &ldquo;{settingsSearch}&rdquo;.
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </nav>
 
         <div className="p-3 border-t border-[#CBD5E1] dark:border-[#262D3D] space-y-2">
@@ -678,6 +764,139 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <option value="neovim">Neovim</option>
                     <option value="jetbrains">JetBrains IDE</option>
                   </select>
+                </SettingRow>
+
+                <SettingRow
+                  label="Keep Submodules Up to Date"
+                  description="Automatically update initialized Git submodules after checkout, pull, or merge."
+                >
+                  <ToggleSwitch
+                    checked={settings.keepSubmodulesUpToDate}
+                    onChange={(v) => onUpdateSettings({ keepSubmodulesUpToDate: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Remember Open Repository Tabs"
+                  description="Restore open repository tabs when reopening Gitdrasil."
+                >
+                  <ToggleSwitch
+                    checked={settings.rememberTabs}
+                    onChange={(v) => onUpdateSettings({ rememberTabs: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label='Delete ".orig" Files After Merging'
+                  description="Clean up temporary backup files left behind by external merge tools."
+                >
+                  <ToggleSwitch
+                    checked={settings.deleteOrigFilesAfterMerge}
+                    onChange={(v) => onUpdateSettings({ deleteOrigFilesAfterMerge: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Proactive Conflict Detection"
+                  description="Warn in the Working Directory panel when edited files also changed on main."
+                >
+                  <ToggleSwitch
+                    checked={settings.proactiveConflictDetection}
+                    onChange={(v) => onUpdateSettings({ proactiveConflictDetection: v })}
+                  />
+                </SettingRow>
+              </div>
+            </>
+          )}
+
+          {/* ---------------- REPO-SPECIFIC PREFERENCES ---------------- */}
+          {activeTab === 'repo-config' && (
+            <>
+              <SectionTitle
+                title={`Repository Preferences — ${activeRepoName}`}
+                subtitle="Per-repository encoding, Gitflow prefixes, Git LFS, and conflict prevention."
+              />
+
+              <div className="divide-y divide-[var(--border-subtle)]">
+                <SettingRow
+                  label="File Encoding"
+                  description="Character encoding used when displaying diffs and repository snapshots."
+                >
+                  <select
+                    value={settings.repoEncoding}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        repoEncoding: e.target.value as UserSettings['repoEncoding'],
+                      })
+                    }
+                    className="w-44 h-8 px-2.5 text-xs font-mono rounded-md bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  >
+                    <option value="utf-8">UTF-8 (Recommended)</option>
+                    <option value="utf-16le">UTF-16 LE</option>
+                    <option value="iso-8859-1">ISO-8859-1 (Latin-1)</option>
+                  </select>
+                </SettingRow>
+
+                <SettingRow
+                  label="Enable Gitflow Conventions"
+                  description="Group feature and release branches using structured Gitflow prefixes."
+                >
+                  <ToggleSwitch
+                    checked={settings.gitflowEnabled}
+                    onChange={(v) => onUpdateSettings({ gitflowEnabled: v })}
+                  />
+                </SettingRow>
+
+                {settings.gitflowEnabled && (
+                  <>
+                    <SettingRow
+                      label="Feature Branch Prefix"
+                      description="Prefix applied when starting a new feature branch."
+                    >
+                      <input
+                        type="text"
+                        value={settings.gitflowFeaturePrefix}
+                        onChange={(e) =>
+                          onUpdateSettings({ gitflowFeaturePrefix: e.target.value || 'feature/' })
+                        }
+                        className="w-44 h-8 px-2.5 text-xs font-mono rounded-md bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      label="Release Branch Prefix"
+                      description="Prefix applied for release stabilization branches."
+                    >
+                      <input
+                        type="text"
+                        value={settings.gitflowReleasePrefix}
+                        onChange={(e) =>
+                          onUpdateSettings({ gitflowReleasePrefix: e.target.value || 'release/' })
+                        }
+                        className="w-44 h-8 px-2.5 text-xs font-mono rounded-md bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      />
+                    </SettingRow>
+                  </>
+                )}
+
+                <SettingRow
+                  label="Git LFS Auto-Track Large Binaries"
+                  description="Prompt to track files larger than 10 MB with Git Large File Storage."
+                >
+                  <ToggleSwitch
+                    checked={settings.lfsAutoTrack}
+                    onChange={(v) => onUpdateSettings({ lfsAutoTrack: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Conflict Prevention with Target Branch"
+                  description="Continuously compare working tree edits against main to surface overlapping changes early."
+                >
+                  <ToggleSwitch
+                    checked={settings.proactiveConflictDetection}
+                    onChange={(v) => onUpdateSettings({ proactiveConflictDetection: v })}
+                  />
                 </SettingRow>
               </div>
             </>

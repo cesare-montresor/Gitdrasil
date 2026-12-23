@@ -15,16 +15,22 @@ import {
   deleteWorkingFile,
   discardFile,
   discardHunk,
+  dropCommit,
   dropStash,
   editCommitMessage,
   editWorkingFile,
   fetchRemote,
+  generateCommitPatch,
   getAllRepoFilePaths,
+  getLinearChildrenOfCommit,
   getWorkingChanges,
   GitActionResult,
+  interactiveRebase,
+  InteractiveRebaseItem,
   markConflictResolved,
   mergeBranch,
   mergePullRequest,
+  moveCommit,
   pullBranch,
   pushBranch,
   rebaseOnto,
@@ -88,6 +94,7 @@ import {
   PromptModalConfig,
   RepoManagerModal,
 } from './components/Modals';
+import { InteractiveRebaseModal } from './components/InteractiveRebaseModal';
 
 interface ToastState {
   id: number;
@@ -136,6 +143,7 @@ export default function App() {
     integrationSubTab?: GitProviderId | 'ai';
   }>({ open: false, tab: 'general' });
   const [promptConfig, setPromptConfig] = useState<PromptModalConfig | null>(null);
+  const [rebaseBaseCommitId, setRebaseBaseCommitId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const isDark = settings.theme === 'dark';
@@ -758,6 +766,7 @@ export default function App() {
             key={`${settingsView.tab}-${settingsView.integrationSubTab ?? ''}`}
             initialTab={settingsView.tab}
             initialIntegrationSubTab={settingsView.integrationSubTab}
+            activeRepoName={activeRepo.name}
             settings={settings}
             onUpdateSettings={updateSettings}
             onResetSettings={() => {
@@ -1007,6 +1016,33 @@ export default function App() {
                   onCherryPick={(sha) => applyResult(cherryPickCommit(activeRepo, sha))}
                   onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
                   onResetToCommit={(sha, mode) => applyResult(resetBranch(activeRepo, sha, mode))}
+                  onEditCommitMessage={(sha) => openEditCommitPrompt(sha)}
+                  onDropCommit={(sha) => applyResult(dropCommit(activeRepo, sha))}
+                  onMoveCommit={(sha, dir) => applyResult(moveCommit(activeRepo, sha, dir))}
+                  onInteractiveRebase={(baseId) => setRebaseBaseCommitId(baseId)}
+                  onCreatePatch={(sha) => {
+                    const patch = generateCommitPatch(activeRepo, sha);
+                    if (!patch) {
+                      showToast('Could not generate patch for commit.', false);
+                      return;
+                    }
+                    const shortSha = sha.slice(0, 7);
+                    const blob = new Blob([patch], { type: 'text/x-patch;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${shortSha}.patch`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast(`Downloaded patch ${shortSha}.patch`);
+                  }}
+                  onCopyCommitLink={(sha) => {
+                    const cleanRemote = activeRepo.remoteUrl
+                      .replace(/\.git$/i, '')
+                      .replace(/^git@([^:]+):/, 'https://$1/');
+                    const url = `${cleanRemote}/commit/${sha}`;
+                    handleCopyText(url, `Copied remote link to ${sha.slice(0, 7)}`);
+                  }}
                   onBrowseCommit={(sha) => openSnapshot({ kind: 'commit', commitId: sha })}
                   onCopySha={handleCopySha}
                   onOpenConflictResolver={() => {
@@ -1047,6 +1083,7 @@ export default function App() {
             activeDiffPath={syncedDiff?.path ?? null}
             aiBackend={settings.aiBackend}
             commitStyle={settings.commitStyle}
+            proactiveConflictDetection={settings.proactiveConflictDetection}
             onOpenAiSettings={() => openSettings('integrations', 'ai')}
             onNotify={showToast}
             onOpenWorkingTree={() => {
@@ -1137,6 +1174,19 @@ export default function App() {
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
       />
+
+      {rebaseBaseCommitId && activeRepo.commits[rebaseBaseCommitId] && (
+        <InteractiveRebaseModal
+          baseCommit={activeRepo.commits[rebaseBaseCommitId]}
+          commits={getLinearChildrenOfCommit(activeRepo, rebaseBaseCommitId)}
+          branchLabel={activeRepo.head.type === 'branch' ? activeRepo.head.ref : 'HEAD'}
+          onExecute={(plan: InteractiveRebaseItem[]) => {
+            const ok = applyResult(interactiveRebase(activeRepo, rebaseBaseCommitId, plan));
+            if (ok) setRebaseBaseCommitId(null);
+          }}
+          onClose={() => setRebaseBaseCommitId(null)}
+        />
+      )}
 
       {/* Non-blocking Action Feedback Toast */}
       {toast && (

@@ -1668,3 +1668,373 @@ export function runGitCommand(repo: RepoState, rawInput: string): GitActionResul
       };
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Interactive Rebase, Drop / Reorder Commit, Patch Export & Conflict Preview */
+/* -------------------------------------------------------------------------- */
+
+export type RebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop';
+
+export interface InteractiveRebaseItem {
+  commitId: string;
+  action: RebaseAction;
+  summary: string;
+  body: string;
+}
+
+/**
+ * Returns the linear first-parent commits strictly after `baseCommitId` up to HEAD,
+ * ordered oldest -> newest. Returns [] if `baseCommitId` is not a linear ancestor of HEAD.
+ */
+export function getLinearChildrenOfCommit(repo: RepoState, baseCommitId: string): GitCommit[] {
+  const headId = getHeadCommitId(repo);
+  if (!headId || headId === baseCommitId) return [];
+  const chain: GitCommit[] = [];
+  let cursor: string | undefined = headId;
+  const visited = new Set<string>();
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    if (cursor === baseCommitId) {
+      return chain.reverse();
+    }
+    const c: GitCommit | undefined = repo.commits[cursor];
+    if (!c) return [];
+    chain.push(c);
+    cursor = c.parents[0];
+  }
+  return [];
+}
+
+function applyCommitDeltaToTree(
+  baseTree: Record<string, string>,
+  commitParentTree: Record<string, string>,
+  commitTree: Record<string, string>
+): Record<string, string> {
+  const nextTree: Record<string, string> = { ...baseTree };
+  const allPaths = new Set([
+    ...Object.keys(commitParentTree),
+    ...Object.keys(commitTree),
+  ]);
+
+  for (const filePath of allPaths) {
+    const hadInParent = Object.prototype.hasOwnProperty.call(commitParentTree, filePath);
+    const hasInCommit = Object.prototype.hasOwnProperty.call(commitTree, filePath);
+    const parentVal = commitParentTree[filePath] ?? '';
+    const commitVal = commitTree[filePath] ?? '';
+
+    if (hadInParent && hasInCommit && parentVal === commitVal) {
+      continue;
+    }
+    if (!hasInCommit && hadInParent) {
+      delete nextTree[filePath];
+      continue;
+    }
+    if (!hadInParent && hasInCommit) {
+      nextTree[filePath] = commitVal;
+      continue;
+    }
+    const curVal = nextTree[filePath];
+    if (curVal === undefined || curVal === parentVal) {
+      nextTree[filePath] = commitVal;
+    } else if (curVal !== commitVal) {
+      const merged = threeWayMergeText(parentVal, curVal, commitVal);
+      nextTree[filePath] = renderResolvedBlocks(merged.blocks);
+    }
+  }
+
+  return nextTree;
+}
+
+export function interactiveRebase(
+  repo: RepoState,
+  baseCommitId: string,
+  plan: InteractiveRebaseItem[]
+): GitActionResult {
+  if (repo.mergeState?.inProgress) {
+    return { repo, ok: false, message: 'Finish or abort the active merge before rebasing.' };
+  }
+  const { hasAnyChanges } = getWorkingChanges(repo);
+  if (hasAnyChanges) {
+    return { repo, ok: false, message: 'Commit or stash working tree changes before rewriting history.' };
+  }
+  const baseCommit = repo.commits[baseCommitId];
+  if (!baseCommit) {
+    return { repo, ok: false, message: 'Base commit not found.' };
+  }
+
+  let runningParentId = baseCommitId;
+  let runningFiles: Record<string, string> = { ...baseCommit.files };
+  const createdCommits: GitCommit[] = [];
+  let droppedCount = 0;
+  let squashedCount = 0;
+
+  for (let i = 0; i < plan.length; i += 1) {
+    const item = plan[i];
+    const orig = repo.commits[item.commitId];
+    if (!orig) continue;
+
+    if (item.action === 'drop') {
+      droppedCount += 1;
+      continue;
+    }
+
+    const origParentFiles = orig.parents[0]
+      ? repo.commits[orig.parents[0]]?.files ?? {}
+      : {};
+    runningFiles = applyCommitDeltaToTree(runningFiles, origParentFiles, orig.files);
+
+    if ((item.action === 'squash' || item.action === 'fixup') && createdCommits.length > 0) {
+      const prev = createdCommits[createdCommits.length - 1];
+      const mergedSummary = item.action === 'squash' ? prev.summary : prev.summary;
+      const mergedBody =
+        item.action === 'squash'
+          ? [prev.body, item.summary.trim() || orig.summary, item.body.trim()]
+              .filter(Boolean)
+              .join('\n\n')
+          : prev.body;
+      const newSha = generateSha(
+        `rebase-sq|${runningParentId}|${mergedSummary}|${i}|${Date.now()}`
+      );
+      const updatedPrev: GitCommit = {
+        ...prev,
+        id: newSha,
+        shortId: newSha.slice(0, 7),
+        summary: mergedSummary,
+        body: mergedBody,
+        files: { ...runningFiles },
+      };
+      createdCommits[createdCommits.length - 1] = updatedPrev;
+      runningParentId = newSha;
+      squashedCount += 1;
+      continue;
+    }
+
+    const nextSummary =
+      item.action === 'reword' && item.summary.trim() ? item.summary.trim() : orig.summary;
+    const nextBody = item.action === 'reword' ? item.body.trim() : orig.body;
+    const newSha = generateSha(
+      `rebase|${runningParentId}|${orig.id}|${nextSummary}|${i}|${Date.now()}`
+    );
+    const replayed: GitCommit = {
+      id: newSha,
+      shortId: newSha.slice(0, 7),
+      summary: nextSummary,
+      body: nextBody,
+      author: orig.author,
+      timestamp: orig.timestamp,
+      parents: [runningParentId],
+      files: { ...runningFiles },
+    };
+    createdCommits.push(replayed);
+    runningParentId = newSha;
+  }
+
+  const next = withUndo(repo, `Interactive rebase onto ${baseCommit.shortId}`, (draft) => {
+    for (const c of createdCommits) {
+      draft.commits[c.id] = c;
+    }
+    if (draft.head.type === 'branch') {
+      draft.branches[draft.head.ref].commitId = runningParentId;
+    } else {
+      draft.head = { type: 'detached', commitId: runningParentId };
+    }
+    const tipFiles = draft.commits[runningParentId]?.files ?? {};
+    draft.workingTree = { ...tipFiles };
+    draft.stagingIndex = { ...tipFiles };
+  });
+
+  const parts = [`${createdCommits.length} kept`];
+  if (squashedCount > 0) parts.push(`${squashedCount} squashed`);
+  if (droppedCount > 0) parts.push(`${droppedCount} dropped`);
+
+  return {
+    repo: next,
+    ok: true,
+    message: `Interactive rebase complete (${parts.join(', ')})`,
+  };
+}
+
+export function dropCommit(repo: RepoState, commitId: string): GitActionResult {
+  const commit = repo.commits[commitId];
+  if (!commit) return { repo, ok: false, message: 'Commit not found.' };
+  const baseId = commit.parents[0];
+  if (!baseId) {
+    return { repo, ok: false, message: 'Cannot drop the root commit of the repository.' };
+  }
+  const chain = getLinearChildrenOfCommit(repo, baseId);
+  if (chain.length === 0 || !chain.some((c) => c.id === commitId)) {
+    return {
+      repo,
+      ok: false,
+      message: 'Commit must be on the active branch history to be dropped.',
+    };
+  }
+  const plan: InteractiveRebaseItem[] = chain.map((c) => ({
+    commitId: c.id,
+    action: c.id === commitId ? 'drop' : 'pick',
+    summary: c.summary,
+    body: c.body,
+  }));
+  const res = interactiveRebase(repo, baseId, plan);
+  if (!res.ok) return res;
+  return { ...res, message: `Dropped commit ${commit.shortId} (${commit.summary})` };
+}
+
+export function moveCommit(
+  repo: RepoState,
+  commitId: string,
+  direction: 'up' | 'down'
+): GitActionResult {
+  const commit = repo.commits[commitId];
+  if (!commit) return { repo, ok: false, message: 'Commit not found.' };
+  const headId = getHeadCommitId(repo);
+  if (!headId) return { repo, ok: false, message: 'No HEAD commit.' };
+
+  // Walk up to 60 commits back on first-parent lineage from HEAD
+  const lineageNewestFirst: GitCommit[] = [];
+  let cursor: string | undefined = headId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor) && lineageNewestFirst.length < 60) {
+    seen.add(cursor);
+    const c: GitCommit | undefined = repo.commits[cursor];
+    if (!c) break;
+    lineageNewestFirst.push(c);
+    cursor = c.parents[0];
+  }
+  const lineageOldestFirst = [...lineageNewestFirst].reverse();
+  const idx = lineageOldestFirst.findIndex((c) => c.id === commitId);
+  if (idx === -1) {
+    return { repo, ok: false, message: 'Only commits on the active branch can be reordered.' };
+  }
+
+  // 'up' in CommitGraph = newer (higher index in oldest->newest); 'down' = older (lower index)
+  const swapIdx = direction === 'up' ? idx + 1 : idx - 1;
+  if (swapIdx < 0 || swapIdx >= lineageOldestFirst.length) {
+    return {
+      repo,
+      ok: false,
+      message:
+        direction === 'up'
+          ? 'Commit is already at HEAD (top of branch).'
+          : 'Cannot move past the root commit.',
+    };
+  }
+
+  const lowerIdx = Math.min(idx, swapIdx);
+  const baseCommitId = lineageOldestFirst[lowerIdx].parents[0];
+  if (!baseCommitId) {
+    return { repo, ok: false, message: 'Cannot reorder past the initial root commit.' };
+  }
+
+  const reordered = lineageOldestFirst.slice(lowerIdx);
+  const relA = idx - lowerIdx;
+  const relB = swapIdx - lowerIdx;
+  [reordered[relA], reordered[relB]] = [reordered[relB], reordered[relA]];
+
+  const plan: InteractiveRebaseItem[] = reordered.map((c) => ({
+    commitId: c.id,
+    action: 'pick',
+    summary: c.summary,
+    body: c.body,
+  }));
+  const res = interactiveRebase(repo, baseCommitId, plan);
+  if (!res.ok) return res;
+  return {
+    ...res,
+    message: `Moved commit ${commit.shortId} ${direction === 'up' ? 'up (newer)' : 'down (older)'}`,
+  };
+}
+
+export function generateCommitPatch(repo: RepoState, commitId: string): string | null {
+  const commit = repo.commits[commitId];
+  if (!commit) return null;
+  const changes = getCommitDiff(repo, commitId);
+  const dateStr = new Date(commit.timestamp).toUTCString();
+  const lines: string[] = [
+    `From ${commit.id} Mon Sep 17 00:00:00 2001`,
+    `From: ${commit.author.name} <${commit.author.email}>`,
+    `Date: ${dateStr}`,
+    `Subject: [PATCH] ${commit.summary}`,
+    '',
+  ];
+  if (commit.body.trim()) {
+    lines.push(commit.body.trim(), '');
+  }
+  lines.push('---');
+
+  for (const ch of changes) {
+    lines.push(` ${ch.path} | +${ch.additions} -${ch.deletions}`);
+  }
+  lines.push('');
+
+  for (const ch of changes) {
+    const fd = computeFileDiff(ch.path, ch.oldContent, ch.newContent, ch.status, 3);
+    lines.push(`diff --git a/${ch.path} b/${ch.path}`);
+    lines.push(ch.status === 'added' ? '--- /dev/null' : `--- a/${ch.path}`);
+    lines.push(ch.status === 'deleted' ? '+++ /dev/null' : `+++ b/${ch.path}`);
+    for (const h of fd.hunks) {
+      lines.push(h.header);
+      for (const l of h.lines) {
+        const prefix = l.type === 'add' ? '+' : l.type === 'delete' ? '-' : ' ';
+        lines.push(`${prefix}${l.content}`);
+      }
+    }
+  }
+  lines.push('-- ', 'Gitdrasil patch export', '');
+  return lines.join('\n');
+}
+
+export function getProactiveConflictFiles(
+  repo: RepoState,
+  preferredTarget?: string
+): { targetBranch: string; files: string[] } | null {
+  if (repo.head.type !== 'branch') return null;
+  const activeBranch = repo.head.ref;
+  const targetBranch =
+    preferredTarget && repo.branches[preferredTarget]
+      ? preferredTarget
+      : repo.branches.main
+        ? 'main'
+        : repo.branches.master
+          ? 'master'
+          : null;
+
+  if (!targetBranch || targetBranch === activeBranch) return null;
+
+  const headId = repo.branches[activeBranch]?.commitId;
+  const targetId = repo.branches[targetBranch]?.commitId;
+  if (!headId || !targetId || headId === targetId) return null;
+
+  // Find nearest common ancestor
+  const headAnc = getCommitAncestors(repo, [headId]);
+  const queue = [targetId];
+  const visited = new Set<string>();
+  let mergeBaseId: string | null = null;
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    if (headAnc.has(cur)) {
+      mergeBaseId = cur;
+      break;
+    }
+    const c = repo.commits[cur];
+    if (c) queue.push(...c.parents);
+  }
+  if (!mergeBaseId) return null;
+
+  const baseFiles = repo.commits[mergeBaseId]?.files ?? {};
+  const targetFiles = repo.commits[targetId]?.files ?? {};
+  const localDiff = diffTrees(baseFiles, repo.workingTree);
+  const targetDiff = diffTrees(baseFiles, targetFiles);
+
+  const targetChanged = new Set(targetDiff.map((c) => c.path));
+  const overlapping = localDiff
+    .filter((c) => targetChanged.has(c.path))
+    .filter((c) => (repo.workingTree[c.path] ?? '') !== (targetFiles[c.path] ?? ''))
+    .map((c) => c.path);
+
+  if (overlapping.length === 0) return null;
+  return { targetBranch, files: overlapping };
+}
+

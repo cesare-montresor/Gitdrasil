@@ -475,6 +475,7 @@ jobs:
           gh release download "${{ needs.plan.outputs.tag }}" --dir release-files --clobber || true
 
       - name: Overlay newly built OS installers & VS Code VSIX
+        if: needs.plan.outputs.need_clients == 'true' || needs.plan.outputs.need_vscode == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: gitdrasil-*
