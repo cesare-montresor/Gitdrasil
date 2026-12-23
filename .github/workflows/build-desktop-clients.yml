@@ -1,0 +1,161 @@
+name: Build Desktop Clients (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      targets_json:
+        description: JSON array of desktop target matrix objects
+        required: true
+        type: string
+
+jobs:
+  build:
+    name: Build ${{ matrix.os_label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(inputs.targets_json) }}
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup shared Node, VERSION sync & Rust toolchain
+        uses: ./.github/actions/setup-gitdrasil-env
+        with:
+          sync-version: 'true'
+          install-npm: 'true'
+          setup-rust: 'true'
+          rust-targets: ${{ matrix.rust_targets || '' }}
+          rust-cache-key: ${{ matrix.os_label }}
+
+      - name: Install Linux packaging dependencies (.deb, .rpm, .AppImage, .flatpak)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config \
+            rpm \
+            file \
+            zip \
+            flatpak \
+            flatpak-builder
+
+      - name: Install GNOME 47 Flatpak runtime & SDK
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
+
+      - name: Build Tauri native installers (${{ matrix.os_label }})
+        run: npx @tauri-apps/cli build ${{ matrix.tauri_args }}
+
+      - name: Stage macOS Universal installers (.dmg + .zip)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-out dist-stage
+          DMG_FILE=$(ls "${{ matrix.target_dir }}/dmg/"*.dmg | head -n 1 || true)
+          if [ -z "$DMG_FILE" ]; then
+            echo "::error::macOS .dmg installer not found in ${{ matrix.target_dir }}/dmg/"
+            find src-tauri/target -maxdepth 5 -ls || true
+            exit 1
+          fi
+          cp "$DMG_FILE" "release-out/Gitdrasil-macos-universal.dmg"
+          cp "$DMG_FILE" dist-stage/
+          cp -R "${{ matrix.target_dir }}/macos/Gitdrasil.app" dist-stage/
+          (cd dist-stage && ditto -c -k --sequesterRsrc . "../release-out/Gitdrasil-macos-universal.zip")
+          ls -lh release-out/
+
+      - name: Stage Windows ${{ matrix.arch }} installers (.exe NSIS + .msi WiX + portable .zip)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path release-out, dist-stage | Out-Null
+          $arch = "${{ matrix.arch }}"
+          $bundleDirs = @("${{ matrix.target_dir }}", "src-tauri/target/release/bundle") | Where-Object { Test-Path $_ }
+
+          $nsis = $null
+          $msi = $null
+          foreach ($dir in $bundleDirs) {
+            if (-not $nsis) {
+              $nsis = Get-ChildItem -Path "$dir/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if (-not $msi) {
+              $msi = Get-ChildItem -Path "$dir/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+          }
+
+          if (-not $nsis) {
+            Write-Error "Windows ($arch) NSIS .exe installer was not produced."
+            Get-ChildItem -Path "src-tauri/target" -Recurse -Depth 4 -ErrorAction SilentlyContinue | Format-Table FullName
+            exit 1
+          }
+          Copy-Item $nsis.FullName "release-out/Gitdrasil-windows-$arch-setup.exe"
+          Copy-Item $nsis.FullName "dist-stage/Gitdrasil-windows-$arch-setup.exe"
+
+          if ($msi) {
+            Copy-Item $msi.FullName "release-out/Gitdrasil-windows-$arch.msi"
+            Copy-Item $msi.FullName "dist-stage/Gitdrasil-windows-$arch.msi"
+          } elseif ($arch -eq "x64") {
+            Write-Error "Windows x64 WiX .msi installer was not produced."
+            Get-ChildItem -Path "src-tauri/target" -Recurse -Depth 4 -ErrorAction SilentlyContinue | Format-Table FullName
+            exit 1
+          }
+
+          $binCandidates = @("${{ matrix.binary_path }}", "src-tauri/target/release/gitdrasil.exe") | Where-Object { $_ -and (Test-Path $_) }
+          $binExe = $binCandidates | Select-Object -First 1
+          if ($binExe) {
+            Copy-Item $binExe "dist-stage/Gitdrasil.exe"
+          }
+
+          Compress-Archive -Path "dist-stage/*" -DestinationPath "release-out/Gitdrasil-windows-$arch-portable.zip" -Force
+          Get-ChildItem release-out/ | Format-Table Name, Length
+
+      - name: Stage Linux ${{ matrix.arch }} installers (.deb + .rpm + .AppImage + .flatpak + .zip)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-out dist-stage
+          DEB_FILE=$(ls "${{ matrix.target_dir }}/deb/"*.deb | head -n 1 || true)
+          RPM_FILE=$(ls "${{ matrix.target_dir }}/rpm/"*.rpm | head -n 1 || true)
+          APP_FILE=$(ls "${{ matrix.target_dir }}/appimage/"*.AppImage | head -n 1 || true)
+
+          if [ -z "$DEB_FILE" ] || [ -z "$RPM_FILE" ] || [ -z "$APP_FILE" ]; then
+            echo "::error::Missing one or more Linux (${{ matrix.arch }}) bundles (deb='$DEB_FILE' rpm='$RPM_FILE' appimage='$APP_FILE')."
+            find src-tauri/target -maxdepth 5 -ls || true
+            exit 1
+          fi
+
+          cp "$DEB_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.deb"
+          cp "$DEB_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.deb"
+          cp "$RPM_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.rpm"
+          cp "$RPM_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.rpm"
+          cp "$APP_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+          chmod +x "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+          cp "$APP_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build flatpak/dev.gitdrasil.app.yml
+          flatpak build-bundle flatpak-repo "release-out/Gitdrasil-linux-${{ matrix.arch }}.flatpak" dev.gitdrasil.app
+
+          (cd dist-stage && zip -r "../release-out/Gitdrasil-linux-${{ matrix.arch }}.zip" .)
+          ls -lh release-out/
+
+      - name: Upload ${{ matrix.os_label }} release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitdrasil-${{ matrix.os_label }}
+          path: release-out/*
+          if-no-files-found: error

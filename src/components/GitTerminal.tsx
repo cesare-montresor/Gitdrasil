@@ -116,7 +116,7 @@ export const GitTerminal: React.FC<GitTerminalProps> = ({
           Interactive Git CLI synced live with the commit graph. Type{' '}
           <span className="text-teal-400">git status</span>,{' '}
           <span className="text-teal-400">git log</span>,{' '}
-          <span className="text-teal-400">git merge fix/scheduler-backoff</span>, or{' '}
+          <span className="text-teal-400">git checkout -b feat/topic</span>, or{' '}
           <span className="text-teal-400">help</span>.
         </div>
 

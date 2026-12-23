@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Future enhancements and upcoming release items go here.
 
+## [0.3.0] - 2026-12-23
+
+### Added
+- **Native Desktop Git Backend**: Full local disk repository support in the Tauri desktop app via `libgit2` + system `git` CLI — browse and open local `.git` folders, clone remote URLs to disk, `git init` local directories, run real Git commands from the toolbar and terminal, and auto-reload on window focus.
+- **Multi-Repo Tab Bar with Dirty Indicators**: Rich repository tabs with Local Disk vs. Sandbox icons, live uncommitted file counts, merge conflict alerts, ahead/behind counts, right-click tab context menu, middle-click close, `Alt+1..9` tab switching, and remembered tabs across sessions.
+- **Interactive Rebase & Commit Context Actions**: Nested Soft/Mixed/Hard reset submenu, visual Interactive Rebase modal (`Pick`, `Reword`, `Squash`, `Fixup`, `Drop`, reorder), edit/drop/move commit, `.patch` export, and copy remote commit link.
+- **Inspector & Searchable Settings Upgrades**: `Path | Tree` file view toggle and `View all files` mode in commit inspection, proactive conflict prevention notices, searchable Preferences rail, and Global vs. Repo-Specific settings (`Encoding, Gitflow & LFS`).
+- **Windows ARM64 & Shared CI Workflows**: Added native `windows-arm64` NSIS & portable ZIP builds alongside `windows-x64`, reusable GitHub Actions composite setup + desktop build workflow, and direct clickable installer links in GitHub Release notes.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

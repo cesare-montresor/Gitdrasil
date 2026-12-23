@@ -2,14 +2,19 @@ mod git_native;
 mod ssh_native;
 
 use git_native::{
-    inspect_file_history, inspect_local_repo, read_global_git_identity, NativeFileHistoryEntry,
-    NativeRepoSnapshot,
+    clone_native_git_repo_impl, delete_native_working_file_impl, init_native_git_repo_impl,
+    inspect_commit_changes, inspect_file_history, inspect_local_repo, inspect_ref_files,
+    read_folder_text_files, read_global_git_identity, run_native_git_cli,
+    write_native_working_file_impl, NativeCommitFileChange, NativeFileHistoryEntry,
+    NativeGitCommandResult, NativeRepoSnapshot,
 };
 use serde::Serialize;
 use ssh_native::{
     generate_local_ssh_key_impl, list_local_ssh_keys_impl, test_ssh_host_impl, LocalSshKeyInfo,
     SshHostTestResult,
 };
+use std::collections::HashMap;
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,8 +45,80 @@ fn get_desktop_runtime_info() -> DesktopRuntimeInfo {
 }
 
 #[tauri::command]
+async fn pick_local_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let picked = tokio::task::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(picked.map(|fp| fp.to_string()))
+}
+
+#[tauri::command]
+fn read_local_folder_files(dir_path: String) -> Result<HashMap<String, String>, String> {
+    read_folder_text_files(&dir_path, 60)
+}
+
+#[tauri::command]
 fn open_native_git_repo(path: String) -> Result<NativeRepoSnapshot, String> {
     inspect_local_repo(&path)
+}
+
+#[tauri::command]
+fn run_native_git_command(
+    path: String,
+    args: Vec<String>,
+    refresh_snapshot: Option<bool>,
+) -> Result<NativeGitCommandResult, String> {
+    run_native_git_cli(&path, &args, refresh_snapshot.unwrap_or(true))
+}
+
+#[tauri::command]
+fn clone_native_git_repo(
+    remote_url: String,
+    dest_dir: String,
+    shallow: Option<bool>,
+    sparse: Option<bool>,
+) -> Result<NativeRepoSnapshot, String> {
+    clone_native_git_repo_impl(
+        &remote_url,
+        &dest_dir,
+        shallow.unwrap_or(false),
+        sparse.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+fn init_native_git_repo(
+    dest_dir: String,
+    default_branch: Option<String>,
+) -> Result<NativeRepoSnapshot, String> {
+    init_native_git_repo_impl(&dest_dir, default_branch.as_deref())
+}
+
+#[tauri::command]
+fn write_native_working_file(
+    path: String,
+    rel_path: String,
+    content: String,
+) -> Result<NativeRepoSnapshot, String> {
+    write_native_working_file_impl(&path, &rel_path, &content)
+}
+
+#[tauri::command]
+fn delete_native_working_file(path: String, rel_path: String) -> Result<NativeRepoSnapshot, String> {
+    delete_native_working_file_impl(&path, &rel_path)
+}
+
+#[tauri::command]
+fn get_native_commit_changes(
+    path: String,
+    commit_id: String,
+) -> Result<Vec<NativeCommitFileChange>, String> {
+    inspect_commit_changes(&path, &commit_id)
+}
+
+#[tauri::command]
+fn get_native_ref_files(path: String, git_ref: String) -> Result<HashMap<String, String>, String> {
+    inspect_ref_files(&path, &git_ref)
 }
 
 #[tauri::command]
@@ -92,7 +169,16 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_desktop_runtime_info,
+            pick_local_folder,
+            read_local_folder_files,
             open_native_git_repo,
+            run_native_git_command,
+            clone_native_git_repo,
+            init_native_git_repo,
+            write_native_working_file,
+            delete_native_working_file,
+            get_native_commit_changes,
+            get_native_ref_files,
             get_native_file_history,
             list_local_ssh_keys,
             generate_local_ssh_key,
