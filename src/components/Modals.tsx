@@ -18,12 +18,14 @@ import { RepoState } from '../git/types';
 /* 1. Prompt Input Modal (Create Branch / Create Tag / Stash Message)         */
 /* -------------------------------------------------------------------------- */
 export interface PromptModalConfig {
-  kind: 'branch' | 'tag' | 'stash';
+  kind: 'branch' | 'tag' | 'stash' | 'rename-branch' | 'edit-commit';
   title: string;
   subtitle?: string;
   placeholder: string;
   confirmLabel: string;
   commitId?: string;
+  branchName?: string;
+  defaultValue?: string;
 }
 
 export const PromptModal: React.FC<{
@@ -34,7 +36,7 @@ export const PromptModal: React.FC<{
   const [val, setVal] = useState('');
 
   useEffect(() => {
-    setVal('');
+    setVal(config?.defaultValue ?? '');
   }, [config]);
 
   if (!config) return null;
@@ -54,18 +56,18 @@ export const PromptModal: React.FC<{
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-lg bg-white dark:bg-[#1B202E] border border-[#CBD5E1] dark:border-[#343E54] shadow-2xl p-5"
+        className="w-full max-w-md rounded-lg bg-[var(--surface-panel)] border border-[var(--border-subtle)] shadow-2xl p-5"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            {config.kind === 'branch' ? (
+            {config.kind === 'branch' || config.kind === 'rename-branch' ? (
               <GitBranchPlus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
             ) : config.kind === 'tag' ? (
               <Tag className="w-4 h-4 text-amber-500" />
             ) : (
               <GitBranch className="w-4 h-4 text-teal-600 dark:text-teal-400" />
             )}
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               {config.title}
             </h3>
           </div>

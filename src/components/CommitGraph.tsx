@@ -4,6 +4,7 @@ import {
   Archive,
   Check,
   Copy,
+  FolderOpen,
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
@@ -33,6 +34,7 @@ interface CommitGraphProps {
   onCherryPick: (sha: string) => void;
   onRevertCommit: (sha: string) => void;
   onResetToCommit: (sha: string, mode: 'soft' | 'mixed' | 'hard') => void;
+  onBrowseCommit: (sha: string) => void;
   onCopySha: (sha: string) => void;
   onOpenConflictResolver: () => void;
   onAbortMerge: () => void;
@@ -91,6 +93,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   onCherryPick,
   onRevertCommit,
   onResetToCommit,
+  onBrowseCommit,
   onCopySha,
   onOpenConflictResolver,
   onAbortMerge,
@@ -527,6 +530,14 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
             ) : null
           )}
 
+          <ContextItem
+            icon={<FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />}
+            label="Browse repository at this commit"
+            onClick={() => {
+              onBrowseCommit(contextMenu.row.id);
+              setContextMenu(null);
+            }}
+          />
           <ContextItem
             icon={<GitBranchPlus className="w-3.5 h-3.5" />}
             label="Create branch here"

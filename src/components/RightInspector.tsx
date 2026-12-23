@@ -56,6 +56,7 @@ interface RightInspectorProps {
   onOpenAiSettings: () => void;
   onNotify: (msg: string, ok?: boolean) => void;
   onOpenWorkingTree: () => void;
+  onBrowseCommit: (commitId: string) => void;
   onOpenDiff: (req: ActiveDiffRequest) => void;
   onOpenFileHistory: (path: string) => void;
   onOpenConflictFile: (path: string) => void;
@@ -100,6 +101,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onOpenAiSettings,
   onNotify,
   onOpenWorkingTree,
+  onBrowseCommit,
   onOpenDiff,
   onOpenFileHistory,
   onOpenConflictFile,
@@ -414,12 +416,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                onClick={() => onBrowseCommit(commit.id)}
+                title={`Browse full repository tree at commit ${commit.shortId}`}
+                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-teal-600/14 text-teal-700 dark:text-teal-300 hover:bg-teal-600 hover:text-white transition-colors"
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>Browse Tree</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenWorkingTree}
                 title="Open Working Directory & File Editor"
                 className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-200/80 dark:bg-[#242C3E] text-slate-700 dark:text-slate-200 hover:bg-teal-600 hover:text-white transition-colors"
               >
-                <FolderOpen className="w-3 h-3" />
-                <span>Files</span>
+                <span>WIP</span>
               </button>
               <button
                 type="button"

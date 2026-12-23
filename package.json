@@ -9,6 +9,9 @@
     "build": "vite build",
     "tauri:dev": "npx @tauri-apps/cli dev",
     "tauri:build": "npx @tauri-apps/cli build",
+    "tauri:build:linux": "npx @tauri-apps/cli build --bundles deb,rpm,appimage",
+    "tauri:build:mac": "npx @tauri-apps/cli build --target universal-apple-darwin --bundles dmg,app",
+    "tauri:build:win": "npx @tauri-apps/cli build --bundles nsis,msi",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

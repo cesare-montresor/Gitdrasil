@@ -53,6 +53,9 @@ export interface UserSettings {
   // AI Preferences (keys live strictly server-side / OS keychain)
   aiBackend: AiProviderBackend;
   commitStyle: CommitStyle;
+
+  // Desktop Releases (GitHub owner/repo)
+  releaseRepo: string;
 }
 
 export const DEFAULT_SSH_HOSTS: SshHostProfile[] = [
@@ -119,6 +122,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
   aiBackend: 'gemini',
   commitStyle: 'conventional',
+
+  releaseRepo: '',
 };
 
 const SETTINGS_STORAGE_KEY = 'gitdrasil_user_settings_v2';

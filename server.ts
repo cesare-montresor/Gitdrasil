@@ -562,6 +562,162 @@ app.post('/api/ai/file-history-summary', async (req, res) => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* 3b. Desktop Release Downloads Proxy (GitHub Releases API)                  */
+/* -------------------------------------------------------------------------- */
+
+const GITHUB_REPO_SLUG_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
+
+function classifyReleaseAsset(fileName: string): {
+  category:
+    | 'macos'
+    | 'windows'
+    | 'linux-deb'
+    | 'linux-rpm'
+    | 'linux-appimage'
+    | 'linux-flatpak'
+    | 'vscode'
+    | 'checksums'
+    | 'archive';
+  format: string;
+  arch: string;
+} {
+  const lower = fileName.toLowerCase();
+  const arch = lower.includes('universal')
+    ? 'Universal (Apple Silicon + Intel)'
+    : lower.includes('arm64') || lower.includes('aarch64')
+      ? 'ARM64'
+      : lower.includes('x64') || lower.includes('x86_64') || lower.includes('amd64')
+        ? 'x64'
+        : 'All';
+
+  if (lower.endsWith('.dmg')) {
+    return { category: 'macos', format: 'macOS Installer (.dmg)', arch };
+  }
+  if (lower.endsWith('.exe')) {
+    return { category: 'windows', format: 'Windows Setup (.exe)', arch };
+  }
+  if (lower.endsWith('.msi')) {
+    return { category: 'windows', format: 'Windows MSI (.msi)', arch };
+  }
+  if (lower.endsWith('.deb')) {
+    return { category: 'linux-deb', format: 'Debian / Ubuntu (.deb)', arch };
+  }
+  if (lower.endsWith('.rpm')) {
+    return { category: 'linux-rpm', format: 'Fedora / RHEL / SUSE (.rpm)', arch };
+  }
+  if (lower.endsWith('.appimage')) {
+    return { category: 'linux-appimage', format: 'Linux Portable (.AppImage)', arch };
+  }
+  if (lower.endsWith('.flatpak')) {
+    return { category: 'linux-flatpak', format: 'Linux Flatpak (.flatpak)', arch };
+  }
+  if (lower.endsWith('.vsix')) {
+    return { category: 'vscode', format: 'VS Code Extension (.vsix)', arch: 'All' };
+  }
+  if (lower.includes('sha256')) {
+    return { category: 'checksums', format: 'SHA-256 Checksums', arch: 'All' };
+  }
+  return { category: 'archive', format: 'Portable Archive (.zip)', arch };
+}
+
+app.get('/api/releases/latest', async (req, res) => {
+  const requested = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+  const defaultRepo = (process.env.GITHUB_RELEASE_REPO || '').trim();
+  const repoSlug = requested || defaultRepo;
+
+  if (!repoSlug) {
+    res.json({
+      configuredRepo: '',
+      release: null,
+      message: 'Enter your GitHub repository (owner/repo) to load published installers.',
+    });
+    return;
+  }
+
+  if (!GITHUB_REPO_SLUG_RE.test(repoSlug)) {
+    res.status(400).json({
+      error: 'Repository must be in "owner/repo" format (e.g. my-org/gitdrasil).',
+    });
+    return;
+  }
+
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const ghToken = getProviderToken(sid, 'github')?.accessToken;
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'Gitdrasil-Desktop-Client',
+  };
+  if (ghToken) {
+    headers.Authorization = `Bearer ${ghToken}`;
+  }
+
+  try {
+    const ghRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
+      headers,
+    });
+    if (ghRes.status === 404) {
+      res.json({
+        configuredRepo: repoSlug,
+        release: null,
+        message: `No published GitHub Release found yet for ${repoSlug}. Push a v* tag (e.g. v0.2.0) to trigger automated builds.`,
+      });
+      return;
+    }
+    if (!ghRes.ok) {
+      const detail = await ghRes.text();
+      res.status(ghRes.status).json({
+        error: `GitHub Releases API error (${ghRes.status}): ${detail.slice(0, 180)}`,
+      });
+      return;
+    }
+
+    const data = (await ghRes.json()) as {
+      tag_name?: string;
+      name?: string;
+      published_at?: string;
+      html_url?: string;
+      assets?: Array<{
+        id: number;
+        name: string;
+        size: number;
+        download_count: number;
+        browser_download_url: string;
+      }>;
+    };
+
+    const assets = (data.assets || []).map((a) => {
+      const meta = classifyReleaseAsset(a.name);
+      return {
+        id: a.id,
+        name: a.name,
+        size: a.size,
+        downloadCount: a.download_count,
+        downloadUrl: a.browser_download_url,
+        category: meta.category,
+        format: meta.format,
+        arch: meta.arch,
+      };
+    });
+
+    res.json({
+      configuredRepo: repoSlug,
+      release: {
+        tagName: data.tag_name || '',
+        name: data.name || data.tag_name || 'Latest Release',
+        publishedAt: data.published_at || '',
+        htmlUrl: data.html_url || `https://github.com/${repoSlug}/releases`,
+        assets,
+      },
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to reach GitHub Releases API.',
+    });
+  }
+});
+
+/* -------------------------------------------------------------------------- */
 /* 4. Vite Dev Middleware / Production Static Serving                         */
 /* -------------------------------------------------------------------------- */
 

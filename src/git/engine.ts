@@ -713,6 +713,29 @@ export function renameBranch(repo: RepoState, oldName: string, newName: string):
   return { repo: next, ok: true, message: `Renamed branch '${oldName}' to '${clean}'` };
 }
 
+export function editCommitMessage(
+  repo: RepoState,
+  commitId: string,
+  newSummary: string
+): GitActionResult {
+  const clean = newSummary.trim();
+  if (!clean) return { repo, ok: false, message: 'Commit message cannot be empty.' };
+  const target = repo.commits[commitId];
+  if (!target) return { repo, ok: false, message: 'Commit not found.' };
+
+  const next = withUndo(repo, `Edit message on ${target.shortId}`, (draft) => {
+    draft.commits[commitId] = {
+      ...draft.commits[commitId],
+      summary: clean,
+    };
+  });
+  return {
+    repo: next,
+    ok: true,
+    message: `Updated commit message on ${target.shortId}`,
+  };
+}
+
 // --- Merge & 3-Way Conflict Resolution ---
 
 export function mergeBranch(repo: RepoState, sourceBranchName: string): GitActionResult {

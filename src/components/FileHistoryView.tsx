@@ -21,6 +21,8 @@ import {
 interface FileHistoryViewProps {
   repo: RepoState;
   filePath: string;
+  initialCommitId?: string | null;
+  backToSnapshotLabel?: string | null;
   aiBackend: AiProviderBackend;
   diffFontSize?: 12 | 13 | 14;
   diffLineWrap?: boolean;
@@ -29,6 +31,7 @@ interface FileHistoryViewProps {
   onSelectCommitInGraph: (sha: string) => void;
   onRestoreVersion: (path: string, content: string, shortSha: string) => void;
   onNotify: (msg: string, ok?: boolean) => void;
+  onBackToSnapshot?: () => void;
   onClose: () => void;
 }
 
@@ -54,6 +57,8 @@ function formatDate(timestamp: number, mode: 'relative' | 'iso'): string {
 export const FileHistoryView: React.FC<FileHistoryViewProps> = ({
   repo,
   filePath,
+  initialCommitId = null,
+  backToSnapshotLabel = null,
   aiBackend,
   diffFontSize = 12,
   diffLineWrap = false,
@@ -62,22 +67,30 @@ export const FileHistoryView: React.FC<FileHistoryViewProps> = ({
   onSelectCommitInGraph,
   onRestoreVersion,
   onNotify,
+  onBackToSnapshot,
   onClose,
 }) => {
   const allFiles = useMemo(() => getAllRepoFilePaths(repo), [repo]);
   const report = useMemo(() => getFileHistory(repo, filePath), [repo, filePath]);
   const headFiles = useMemo(() => getHeadFiles(repo), [repo]);
 
-  const [selectedCommitId, setSelectedCommitId] = useState<string | null>(
-    report.entries[0]?.commit.id ?? null
-  );
+  const [selectedCommitId, setSelectedCommitId] = useState<string | null>(() => {
+    if (initialCommitId && report.entries.some((e) => e.commit.id === initialCommitId)) {
+      return initialCommitId;
+    }
+    return report.entries[0]?.commit.id ?? null;
+  });
   const [inspectMode, setInspectMode] = useState<InspectMode>('commit-diff');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSummaries, setAiSummaries] = useState<Record<string, FileHistoryAiSummaryResponse>>({});
 
   useEffect(() => {
+    if (initialCommitId && report.entries.some((e) => e.commit.id === initialCommitId)) {
+      setSelectedCommitId(initialCommitId);
+      return;
+    }
     setSelectedCommitId(report.entries[0]?.commit.id ?? null);
-  }, [filePath, report.entries[0]?.commit.id]);
+  }, [filePath, initialCommitId, report.entries]);
 
   const activeEntry =
     report.entries.find((e) => e.commit.id === selectedCommitId) ?? report.entries[0] ?? null;
@@ -136,16 +149,27 @@ export const FileHistoryView: React.FC<FileHistoryViewProps> = ({
       {/* Top Header Bar */}
       <div className="shrink-0 h-11 px-3 flex items-center justify-between gap-3 bg-[var(--surface-sidebar)] border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#232A3C] transition-colors shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Graph</span>
-          </button>
+          {onBackToSnapshot && backToSnapshotLabel ? (
+            <button
+              type="button"
+              onClick={onBackToSnapshot}
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/12 transition-colors shrink-0 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="max-w-[140px] truncate">{backToSnapshotLabel}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#232A3C] transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Graph</span>
+            </button>
+          )}
 
-          <div className="h-4 w-px bg-[#CBD5E1] dark:bg-[#2E364A] shrink-0" />
+          <div className="h-4 w-px bg-[var(--border-subtle)] shrink-0" />
 
           <History className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
           <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">

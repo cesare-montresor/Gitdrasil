@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Gitdrasil
+Comment=Open-source cross-platform visual Git client
+Exec=gitdrasil %U
+Icon=dev.gitdrasil.app
+Terminal=false
+Type=Application
+Categories=Development;RevisionControl;
+Keywords=git;vcs;diff;merge;github;gitlab;bitbucket;
+StartupNotify=true
+StartupWMClass=gitdrasil

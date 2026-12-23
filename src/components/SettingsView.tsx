@@ -58,6 +58,7 @@ import {
 } from '../lib/apiClient';
 import { RepoState } from '../git/types';
 import { ThemeStudio } from './ThemeStudio';
+import { ReleaseCenter } from './ReleaseCenter';
 
 export type SettingsTabId =
   | 'general'
@@ -1846,80 +1847,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </>
           )}
 
-          {/* ---------------- 7. DESKTOP APP (TAURI CROSS-PLATFORM) ---------------- */}
+          {/* ---------------- 7. DESKTOP APP & RELEASES (TAURI CROSS-PLATFORM) ---------------- */}
           {activeTab === 'desktop' && (
             <>
               <SectionTitle
-                title="Cross-Platform Desktop App (Tauri v2 + Rust)"
-                subtitle="Gitdrasil ships with a native Rust backend in src-tauri/ for macOS, Windows, and Linux installers."
+                title="Desktop Releases &amp; Downloads"
+                subtitle="Download native Gitdrasil installers (.dmg, .exe, .msi, .deb, .rpm, .AppImage, .flatpak) and the VS Code extension (.vsix)."
               />
 
-              <div className="grid grid-cols-3 gap-3">
-                {[
-                  { os: 'macOS', artifact: 'Universal .dmg (Apple Silicon + Intel)', req: 'macOS 12+' },
-                  { os: 'Windows', artifact: 'x64 .msi & NSIS .exe installer', req: 'Windows 10/11' },
-                  { os: 'Linux', artifact: '.AppImage & Debian .deb bundle', req: 'WebKitGTK 4.1' },
-                ].map((target) => (
-                  <div
-                    key={target.os}
-                    className="p-3.5 rounded-lg border border-[#CBD5E1] dark:border-[#2A3245] bg-white dark:bg-[#191D28] space-y-1"
-                  >
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {target.os}
-                    </div>
-                    <div className="text-[11.5px] text-slate-600 dark:text-slate-300">
-                      {target.artifact}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-400">{target.req}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-3">
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Native Rust Architecture Included in Repository
-                </div>
-                <div className="divide-y divide-[#E2E8F0] dark:divide-[#242B3C] border border-[#CBD5E1] dark:border-[#2A3245] rounded-lg bg-white dark:bg-[#191D28] text-xs">
-                  <div className="px-3.5 py-2.5 flex items-center justify-between">
-                    <span className="font-mono text-slate-900 dark:text-slate-100">src-tauri/src/git_native.rs</span>
-                    <span className="text-slate-500">Native libgit2 revwalk, branches, remotes &amp; HEAD tree reader</span>
-                  </div>
-                  <div className="px-3.5 py-2.5 flex items-center justify-between">
-                    <span className="font-mono text-slate-900 dark:text-slate-100">src-tauri/src/lib.rs</span>
-                    <span className="text-slate-500">Tauri v2 IPC commands + OS Keychain (keyring) secret storage</span>
-                  </div>
-                  <div className="px-3.5 py-2.5 flex items-center justify-between">
-                    <span className="font-mono text-slate-900 dark:text-slate-100">.github/workflows/release.yml</span>
-                    <span className="text-slate-500">Automated GitHub Releases matrix for macOS, Windows &amp; Linux</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-lg border border-[#CBD5E1] dark:border-[#2A3245] bg-white dark:bg-[#191D28] space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    Build &amp; Run Locally with Tauri
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('tauri-build', 'npm install && npm run tauri:build')}
-                    className="flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline"
-                  >
-                    {copiedId === 'tauri-build' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedId === 'tauri-build' ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-                <pre className="p-3 rounded bg-[#F8FAFC] dark:bg-[#11141C] font-mono text-[11.5px] text-slate-700 dark:text-slate-300 leading-5 overflow-x-auto">
-{`# Run native desktop dev window
-npm run tauri:dev
-
-# Package production installer (.dmg / .msi / .AppImage / .deb)
-npm run tauri:build
-
-# Or tag a release on GitHub to trigger automated cross-platform builds:
-git tag v0.2.0 && git push origin v0.2.0`}
-                </pre>
-              </div>
+              <ReleaseCenter
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onNotify={onNotify}
+              />
             </>
           )}
 

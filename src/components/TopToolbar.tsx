@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   FolderGit2,
+  FolderTree,
   GitBranchPlus,
   Archive,
   ArchiveRestore,
@@ -47,6 +48,8 @@ interface TopToolbarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   hasWipChanges: boolean;
+  snapshotOpen: boolean;
+  onToggleSnapshot: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -74,6 +77,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   searchQuery,
   onSearchChange,
   hasWipChanges,
+  snapshotOpen,
+  onToggleSnapshot,
 }) => {
   const activeBranch = activeRepo.head.type === 'branch' ? activeRepo.head.ref : null;
   const { ahead, behind } = activeBranch
@@ -319,6 +324,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             disabled={activeRepo.stashes.length === 0}
             onClick={onPopStash}
             title="Pop most recent stash"
+          />
+
+          <div className="w-px h-6 bg-[var(--border-subtle)] mx-1.5 shrink-0" />
+
+          <ToolbarButton
+            icon={<FolderTree className="w-4 h-4" />}
+            label="Browse"
+            highlight={snapshotOpen}
+            onClick={onToggleSnapshot}
+            title="Preview repository files at any branch, tag, or commit"
           />
         </div>
 

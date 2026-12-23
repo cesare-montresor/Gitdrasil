@@ -16,6 +16,7 @@ import {
   discardFile,
   discardHunk,
   dropStash,
+  editCommitMessage,
   editWorkingFile,
   fetchRemote,
   getAllRepoFilePaths,
@@ -28,6 +29,7 @@ import {
   pushBranch,
   rebaseOnto,
   redoAction,
+  renameBranch,
   resetBranch,
   revertCommit,
   runGitCommand,
@@ -72,6 +74,11 @@ import { CommitGraph } from './components/CommitGraph';
 import { ActiveDiffRequest, RightInspector } from './components/RightInspector';
 import { DiffViewer } from './components/DiffViewer';
 import { FileHistoryView } from './components/FileHistoryView';
+import {
+  RepoSnapshotView,
+  SnapshotRefTarget,
+  formatSnapshotLabel,
+} from './components/RepoSnapshotView';
 import { ConflictResolver } from './components/ConflictResolver';
 import { GitTerminal } from './components/GitTerminal';
 import {
@@ -105,7 +112,12 @@ export default function App() {
   const [selectedStashId, setSelectedStashId] = useState<string | null>(null);
   const [selectedPrId, setSelectedPrId] = useState<number | null>(null);
   const [activeDiff, setActiveDiff] = useState<ActiveDiffRequest | null>(null);
-  const [fileHistoryPath, setFileHistoryPath] = useState<string | null>(null);
+  const [snapshotTarget, setSnapshotTarget] = useState<SnapshotRefTarget | null>(null);
+  const [fileHistoryState, setFileHistoryState] = useState<{
+    path: string;
+    commitId?: string | null;
+    returnToSnapshot?: SnapshotRefTarget | null;
+  } | null>(null);
   const [conflictViewPath, setConflictViewPath] = useState<string | null>(null);
 
   // Filters & visibility
@@ -267,7 +279,8 @@ export default function App() {
           setSelectedPrId(null);
           setSelectedStashId(null);
           setActiveDiff(null);
-          setFileHistoryPath(null);
+          setSnapshotTarget(null);
+          setFileHistoryState(null);
           setConflictViewPath(firstConflict);
         }
       } else if (conflictViewPath) {
@@ -353,7 +366,8 @@ export default function App() {
     setSelectedPrId(null);
     setSelectedStashId(null);
     setActiveDiff(null);
-    setFileHistoryPath(null);
+    setSnapshotTarget(null);
+    setFileHistoryState(null);
     setConflictViewPath(null);
     setSoloBranches(new Set());
     setHiddenBranches(new Set());
@@ -375,20 +389,40 @@ export default function App() {
     setSelectedPrId(null);
     setSelectedStashId(null);
     setActiveDiff(null);
-    setFileHistoryPath(null);
+    setSnapshotTarget(null);
+    setFileHistoryState(null);
     setConflictViewPath(null);
   };
 
-  const openFileHistory = useCallback((path: string) => {
+  const openSnapshot = useCallback((target: SnapshotRefTarget) => {
     setSettingsView((prev) => (prev.open ? { ...prev, open: false } : prev));
     setConflictViewPath(null);
     setActiveDiff(null);
-    setFileHistoryPath(path);
+    setFileHistoryState(null);
+    setSnapshotTarget(target);
   }, []);
 
+  const openFileHistory = useCallback(
+    (path: string, commitId?: string | null, returnToSnapshot?: SnapshotRefTarget | null) => {
+      setSettingsView((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setConflictViewPath(null);
+      setActiveDiff(null);
+      setSnapshotTarget(null);
+      setFileHistoryState({ path, commitId: commitId ?? null, returnToSnapshot: returnToSnapshot ?? null });
+    },
+    []
+  );
+
+  const handleCopyText = useCallback(
+    (value: string, label: string) => {
+      navigator.clipboard?.writeText(value).catch(() => {});
+      showToast(`Copied ${label}`);
+    },
+    [showToast]
+  );
+
   const handleCopySha = (sha: string) => {
-    navigator.clipboard?.writeText(sha).catch(() => {});
-    showToast(`Copied commit SHA ${sha.slice(0, 7)}`);
+    handleCopyText(sha, `commit SHA ${sha.slice(0, 7)}`);
   };
 
   const handleTerminalCommand = (cmd: string) => {
@@ -416,6 +450,10 @@ export default function App() {
       if (targetId) applyResult(createTag(activeRepo, value, targetId));
     } else if (promptConfig.kind === 'stash') {
       applyResult(stashChanges(activeRepo, value));
+    } else if (promptConfig.kind === 'rename-branch' && promptConfig.branchName) {
+      applyResult(renameBranch(activeRepo, promptConfig.branchName, value));
+    } else if (promptConfig.kind === 'edit-commit' && promptConfig.commitId) {
+      applyResult(editCommitMessage(activeRepo, promptConfig.commitId, value));
     }
   };
 
@@ -449,6 +487,32 @@ export default function App() {
       subtitle: 'Optional description for this stash entry',
       placeholder: 'WIP: experiment on parser',
       confirmLabel: 'Stash Changes',
+    });
+  };
+
+  const openRenameBranchPrompt = (branchName: string) => {
+    setPromptConfig({
+      kind: 'rename-branch',
+      title: `Rename Branch '${branchName}'`,
+      subtitle: 'Enter the new local branch name',
+      placeholder: branchName,
+      confirmLabel: 'Rename Branch',
+      branchName,
+      defaultValue: branchName,
+    });
+  };
+
+  const openEditCommitPrompt = (commitId: string) => {
+    const c = activeRepo.commits[commitId];
+    if (!c) return;
+    setPromptConfig({
+      kind: 'edit-commit',
+      title: 'Edit Commit Message',
+      subtitle: `Commit ${c.shortId}`,
+      placeholder: 'Update commit summary...',
+      confirmLabel: 'Save Message',
+      commitId,
+      defaultValue: c.summary,
     });
   };
 
@@ -597,6 +661,24 @@ export default function App() {
       }
     }
 
+    for (const br of Object.keys(activeRepo.branches)) {
+      base.push({
+        id: `snap-br-${br}`,
+        label: `Preview System Snapshot: ${br}`,
+        group: 'System Snapshot Preview',
+        action: () => openSnapshot({ kind: 'branch', name: br }),
+      });
+    }
+
+    for (const tg of Object.keys(activeRepo.tags)) {
+      base.push({
+        id: `snap-tag-${tg}`,
+        label: `Preview System Snapshot: tag ${tg}`,
+        group: 'System Snapshot Preview',
+        action: () => openSnapshot({ kind: 'tag', name: tg }),
+      });
+    }
+
     for (const fp of getAllRepoFilePaths(activeRepo).slice(0, 12)) {
       base.push({
         id: `fh-${fp}`,
@@ -617,6 +699,7 @@ export default function App() {
     showToast,
     updateSettings,
     openSettings,
+    openSnapshot,
     openFileHistory,
   ]);
 
@@ -656,6 +739,16 @@ export default function App() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         hasWipChanges={workingChanges.hasAnyChanges}
+        snapshotOpen={Boolean(snapshotTarget)}
+        onToggleSnapshot={() => {
+          if (snapshotTarget) {
+            setSnapshotTarget(null);
+          } else if (activeRepo.head.type === 'branch') {
+            openSnapshot({ kind: 'branch', name: activeRepo.head.ref });
+          } else {
+            openSnapshot({ kind: 'commit', commitId: activeRepo.head.commitId });
+          }
+        }}
       />
 
       {/* Full-Viewport Preferences View OR Main 3-Pane Git Workbench */}
@@ -689,10 +782,18 @@ export default function App() {
             selectedPrId={selectedPrId}
             selectedStashId={selectedStashId}
             onCheckoutBranch={(name) => applyResult(checkoutBranch(activeRepo, name))}
-            onCreateBranch={() => openBranchPrompt()}
+            onCheckoutCommit={(sha) => applyResult(checkoutCommit(activeRepo, sha))}
+            onCreateBranch={(fromCommitId) => openBranchPrompt(fromCommitId)}
+            onCreateTagAt={(sha) => openTagPrompt(sha)}
+            onRenameBranch={(oldName) => openRenameBranchPrompt(oldName)}
             onMergeBranch={(src) => applyResult(mergeBranch(activeRepo, src))}
             onRebaseBranch={(onto) => applyResult(rebaseOnto(activeRepo, onto))}
             onDeleteBranch={(name) => applyResult(deleteBranch(activeRepo, name))}
+            onResetToCommit={(sha, mode) => applyResult(resetBranch(activeRepo, sha, mode))}
+            onEditCommitMessage={(sha) => openEditCommitPrompt(sha)}
+            onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
+            onPull={() => applyResult(pullBranch(activeRepo))}
+            onPush={() => applyResult(pushBranch(activeRepo))}
             onToggleSoloBranch={(refName) => {
               setSoloBranches((prev) => {
                 const next = new Set(prev);
@@ -714,17 +815,21 @@ export default function App() {
               setHiddenBranches(new Set());
             }}
             onSelectCommit={(sha) => handleSelectRow(sha)}
+            onBrowseSnapshot={openSnapshot}
             onDeleteTag={(name) => applyResult(deleteTag(activeRepo, name))}
             onSelectStash={(id) => {
               setSelectedStashId(id);
               setSelectedPrId(null);
               setActiveDiff(null);
+              setSnapshotTarget(null);
+              setFileHistoryState(null);
               setConflictViewPath(null);
             }}
             onPopStash={(id) => {
               applyResult(applyStash(activeRepo, id, true));
               setSelectedStashId(null);
             }}
+            onApplyStash={(id) => applyResult(applyStash(activeRepo, id, false))}
             onDropStash={(id) => {
               applyResult(dropStash(activeRepo, id));
               setSelectedStashId(null);
@@ -733,8 +838,11 @@ export default function App() {
               setSelectedPrId(prId);
               setSelectedStashId(null);
               setActiveDiff(null);
+              setSnapshotTarget(null);
+              setFileHistoryState(null);
               setConflictViewPath(null);
             }}
+            onCopyText={handleCopyText}
             onFetch={() => applyResult(fetchRemote(activeRepo))}
           />
 
@@ -770,15 +878,23 @@ export default function App() {
                   }}
                   onClose={() => setConflictViewPath(null)}
                 />
-              ) : fileHistoryPath ? (
+              ) : fileHistoryState ? (
                 <FileHistoryView
                   repo={activeRepo}
-                  filePath={fileHistoryPath}
+                  filePath={fileHistoryState.path}
+                  initialCommitId={fileHistoryState.commitId ?? null}
+                  backToSnapshotLabel={
+                    fileHistoryState.returnToSnapshot
+                      ? `Snapshot: ${formatSnapshotLabel(activeRepo, fileHistoryState.returnToSnapshot)}`
+                      : null
+                  }
                   aiBackend={settings.aiBackend}
                   diffFontSize={settings.diffFontSize}
                   diffLineWrap={settings.diffLineWrap}
                   dateFormat={settings.dateFormat}
-                  onChangeFile={(p) => setFileHistoryPath(p)}
+                  onChangeFile={(p) =>
+                    setFileHistoryState((prev) => (prev ? { ...prev, path: p } : { path: p }))
+                  }
                   onSelectCommitInGraph={(sha) => handleSelectRow(sha)}
                   onRestoreVersion={(p, content, shortSha) => {
                     applyResult(editWorkingFile(activeRepo, p, content), true);
@@ -786,7 +902,46 @@ export default function App() {
                     showToast(`Restored '${p}' to commit ${shortSha} in working tree`);
                   }}
                   onNotify={showToast}
-                  onClose={() => setFileHistoryPath(null)}
+                  onBackToSnapshot={
+                    fileHistoryState.returnToSnapshot
+                      ? () => {
+                          const snap = fileHistoryState.returnToSnapshot!;
+                          setFileHistoryState(null);
+                          setSnapshotTarget(snap);
+                        }
+                      : undefined
+                  }
+                  onClose={() => setFileHistoryState(null)}
+                />
+              ) : snapshotTarget ? (
+                <RepoSnapshotView
+                  repo={activeRepo}
+                  target={snapshotTarget}
+                  diffFontSize={settings.diffFontSize}
+                  diffLineWrap={settings.diffLineWrap}
+                  dateFormat={settings.dateFormat}
+                  onChangeTarget={(next) => setSnapshotTarget(next)}
+                  onOpenFileHistory={(fp, cid) => openFileHistory(fp, cid, snapshotTarget)}
+                  onCheckoutTarget={(t) => {
+                    if (t.kind === 'branch') {
+                      applyResult(checkoutBranch(activeRepo, t.name));
+                    } else if (t.kind === 'remote') {
+                      applyResult(checkoutBranch(activeRepo, t.fullName));
+                    } else if (t.kind === 'tag') {
+                      const tagObj = activeRepo.tags[t.name];
+                      if (tagObj) applyResult(checkoutCommit(activeRepo, tagObj.commitId));
+                    } else if (t.kind === 'commit') {
+                      applyResult(checkoutCommit(activeRepo, t.commitId));
+                    }
+                  }}
+                  onCreateBranchAt={(sha) => openBranchPrompt(sha)}
+                  onRestoreFileToWorking={(fp, content, stageLabel) => {
+                    applyResult(editWorkingFile(activeRepo, fp, content), true);
+                    setSelectedRowId('__WIP__');
+                    showToast(`Restored '${fp}' from ${stageLabel} into working tree`);
+                  }}
+                  onNotify={showToast}
+                  onClose={() => setSnapshotTarget(null)}
                 />
               ) : syncedDiff ? (
                 <DiffViewer
@@ -795,7 +950,7 @@ export default function App() {
                   diffFontSize={settings.diffFontSize}
                   diffLineWrap={settings.diffLineWrap}
                   onClose={() => setActiveDiff(null)}
-                  onOpenFileHistory={openFileHistory}
+                  onOpenFileHistory={(fp) => openFileHistory(fp)}
                   onStageFile={(p) => applyResult(stageFile(activeRepo, p))}
                   onUnstageFile={(p) => applyResult(unstageFile(activeRepo, p))}
                   onStageHunk={(p, idx) => applyResult(stageHunk(activeRepo, p, idx))}
@@ -852,6 +1007,7 @@ export default function App() {
                   onCherryPick={(sha) => applyResult(cherryPickCommit(activeRepo, sha))}
                   onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
                   onResetToCommit={(sha, mode) => applyResult(resetBranch(activeRepo, sha, mode))}
+                  onBrowseCommit={(sha) => openSnapshot({ kind: 'commit', commitId: sha })}
                   onCopySha={handleCopySha}
                   onOpenConflictResolver={() => {
                     const first = activeRepo.mergeState
@@ -898,15 +1054,18 @@ export default function App() {
               setSelectedPrId(null);
               setSelectedStashId(null);
             }}
+            onBrowseCommit={(sha) => openSnapshot({ kind: 'commit', commitId: sha })}
             onOpenDiff={(req) => {
               setConflictViewPath(null);
-              setFileHistoryPath(null);
+              setSnapshotTarget(null);
+              setFileHistoryState(null);
               setActiveDiff(req);
             }}
-            onOpenFileHistory={openFileHistory}
+            onOpenFileHistory={(fp) => openFileHistory(fp)}
             onOpenConflictFile={(p) => {
               setActiveDiff(null);
-              setFileHistoryPath(null);
+              setSnapshotTarget(null);
+              setFileHistoryState(null);
               setConflictViewPath(p);
             }}
             onStageFile={(p) => applyResult(stageFile(activeRepo, p))}

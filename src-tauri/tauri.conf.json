@@ -30,6 +30,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Gitdrasil Contributors",
+    "license": "MIT",
+    "homepage": "https://github.com/gitdrasil/gitdrasil",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,18 +42,48 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Open-source cross-platform visual Git client",
-    "longDescription": "Gitdrasil is an open-source visual Git client with a multi-lane commit graph, smart 3-way merge conflict editor, GitHub/GitLab/Bitbucket integration, and AI commit assistance.",
+    "longDescription": "Gitdrasil is an open-source visual Git client with a multi-lane commit graph, smart 3-way merge conflict editor, single-file history summaries, GitHub/GitLab/Bitbucket/self-hosted OAuth + SSH integration, customizable themes, and AI commit assistance.",
     "macOS": {
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "12.0",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        }
+      }
     },
     "linux": {
       "deb": {
-        "depends": ["libssl3", "libwebkit2gtk-4.1-0"]
+        "section": "devel",
+        "priority": "optional",
+        "depends": ["libssl3", "libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"]
+      },
+      "rpm": {
+        "epoch": 0,
+        "release": "1",
+        "depends": ["openssl-libs", "webkit2gtk4.1"]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
       }
     },
     "windows": {
       "wix": {
         "language": "en-US"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico"
       }
     }
   }

@@ -1,0 +1,43 @@
+id: dev.gitdrasil.app
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: gitdrasil
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+  - --filesystem=xdg-run/ssh-agent:ro
+  - --talk-name=org.freedesktop.secrets
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+
+modules:
+  - name: gitdrasil
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 gitdrasil /app/bin/gitdrasil
+      - install -Dm644 dev.gitdrasil.app.desktop /app/share/applications/dev.gitdrasil.app.desktop
+      - install -Dm644 dev.gitdrasil.app.metainfo.xml /app/share/metainfo/dev.gitdrasil.app.metainfo.xml
+      - install -Dm644 icon-32.png /app/share/icons/hicolor/32x32/apps/dev.gitdrasil.app.png
+      - install -Dm644 icon-128.png /app/share/icons/hicolor/128x128/apps/dev.gitdrasil.app.png
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/dev.gitdrasil.app.png
+    sources:
+      - type: file
+        path: ../src-tauri/target/release/gitdrasil
+      - type: file
+        path: dev.gitdrasil.app.desktop
+      - type: file
+        path: dev.gitdrasil.app.metainfo.xml
+      - type: file
+        path: ../src-tauri/icons/32x32.png
+        dest-filename: icon-32.png
+      - type: file
+        path: ../src-tauri/icons/128x128.png
+        dest-filename: icon-128.png
+      - type: file
+        path: ../src-tauri/icons/128x128@2x.png
+        dest-filename: icon-256.png

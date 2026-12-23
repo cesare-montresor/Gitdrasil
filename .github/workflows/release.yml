@@ -23,15 +23,27 @@ jobs:
         include:
           - os_label: macos-universal
             runner: macos-latest
-            tauri_args: '--target universal-apple-darwin'
+            platform: macos
+            arch: universal
+            tauri_args: '--target universal-apple-darwin --bundles dmg,app'
             target_dir: 'src-tauri/target/universal-apple-darwin/release/bundle'
           - os_label: windows-x64
             runner: windows-latest
-            tauri_args: ''
+            platform: windows
+            arch: x64
+            tauri_args: '--bundles nsis,msi'
             target_dir: 'src-tauri/target/release/bundle'
           - os_label: linux-x64
             runner: ubuntu-22.04
-            tauri_args: ''
+            platform: linux
+            arch: x64
+            tauri_args: '--bundles deb,rpm,appimage'
+            target_dir: 'src-tauri/target/release/bundle'
+          - os_label: linux-arm64
+            runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            tauri_args: '--bundles deb,rpm,appimage'
             target_dir: 'src-tauri/target/release/bundle'
 
     runs-on: ${{ matrix.runner }}
@@ -48,60 +60,104 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.runner == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Install Linux system dependencies
-        if: matrix.runner == 'ubuntu-22.04'
+      - name: Install Linux packaging dependencies (.deb, .rpm, .AppImage, .flatpak)
+        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
+            libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             libssl-dev \
             pkg-config \
-            zip
+            rpm \
+            file \
+            zip \
+            flatpak \
+            flatpak-builder
+
+      - name: Install GNOME 47 Flatpak runtime & SDK
+        if: matrix.platform == 'linux'
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
 
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Build Tauri native bundles
+      - name: Build Tauri native installers
         run: npx @tauri-apps/cli build ${{ matrix.tauri_args }}
 
-      - name: Package macOS Universal ZIP
-        if: matrix.runner == 'macos-latest'
+      - name: Stage macOS Universal installers (.dmg + .zip)
+        if: matrix.platform == 'macos'
         shell: bash
         run: |
-          mkdir -p dist-zips/stage-mac
-          cp -R "${{ matrix.target_dir }}/macos/Gitdrasil.app" dist-zips/stage-mac/
-          cp "${{ matrix.target_dir }}/dmg/"*.dmg dist-zips/stage-mac/ || true
-          (cd dist-zips/stage-mac && ditto -c -k --sequesterRsrc . "../Gitdrasil-macos-universal.zip")
+          mkdir -p release-out dist-stage
+          DMG_FILE=$(ls "${{ matrix.target_dir }}/dmg/"*.dmg | head -n 1 || true)
+          if [ -n "$DMG_FILE" ]; then
+            cp "$DMG_FILE" "release-out/Gitdrasil-macos-universal.dmg"
+            cp "$DMG_FILE" dist-stage/
+          fi
+          cp -R "${{ matrix.target_dir }}/macos/Gitdrasil.app" dist-stage/
+          (cd dist-stage && ditto -c -k --sequesterRsrc . "../release-out/Gitdrasil-macos-universal.zip")
+          ls -lh release-out/
 
-      - name: Package Windows x64 ZIP
-        if: matrix.runner == 'windows-latest'
+      - name: Stage Windows x64 installers (.exe NSIS + .msi WiX + portable .zip)
+        if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-zips/stage-win | Out-Null
-          Copy-Item "src-tauri/target/release/gitdrasil.exe" "dist-zips/stage-win/Gitdrasil.exe" -ErrorAction SilentlyContinue
-          Copy-Item "${{ matrix.target_dir }}/msi/*.msi" "dist-zips/stage-win/" -ErrorAction SilentlyContinue
-          Copy-Item "${{ matrix.target_dir }}/nsis/*.exe" "dist-zips/stage-win/" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "dist-zips/stage-win/*" -DestinationPath "dist-zips/Gitdrasil-windows-x64.zip" -Force
+          New-Item -ItemType Directory -Force -Path release-out, dist-stage | Out-Null
+          $nsis = Get-ChildItem "${{ matrix.target_dir }}/nsis/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsis) {
+            Copy-Item $nsis.FullName "release-out/Gitdrasil-windows-x64-setup.exe"
+            Copy-Item $nsis.FullName "dist-stage/Gitdrasil-windows-x64-setup.exe"
+          }
+          $msi = Get-ChildItem "${{ matrix.target_dir }}/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            Copy-Item $msi.FullName "release-out/Gitdrasil-windows-x64.msi"
+            Copy-Item $msi.FullName "dist-stage/Gitdrasil-windows-x64.msi"
+          }
+          Copy-Item "src-tauri/target/release/gitdrasil.exe" "dist-stage/Gitdrasil.exe" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist-stage/*" -DestinationPath "release-out/Gitdrasil-windows-x64-portable.zip" -Force
+          Get-ChildItem release-out/
 
-      - name: Package Linux x64 ZIP
-        if: matrix.runner == 'ubuntu-22.04'
+      - name: Stage Linux ${{ matrix.arch }} installers (.deb + .rpm + .AppImage + .flatpak + .zip)
+        if: matrix.platform == 'linux'
         shell: bash
         run: |
-          mkdir -p dist-zips/stage-linux
-          cp "${{ matrix.target_dir }}/appimage/"*.AppImage dist-zips/stage-linux/ || true
-          cp "${{ matrix.target_dir }}/deb/"*.deb dist-zips/stage-linux/ || true
-          (cd dist-zips/stage-linux && zip -r "../Gitdrasil-linux-x64.zip" .)
+          mkdir -p release-out dist-stage
+          DEB_FILE=$(ls "${{ matrix.target_dir }}/deb/"*.deb | head -n 1 || true)
+          RPM_FILE=$(ls "${{ matrix.target_dir }}/rpm/"*.rpm | head -n 1 || true)
+          APP_FILE=$(ls "${{ matrix.target_dir }}/appimage/"*.AppImage | head -n 1 || true)
 
-      - name: Upload ${{ matrix.os_label }} ZIP artifact
+          if [ -n "$DEB_FILE" ]; then
+            cp "$DEB_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.deb"
+            cp "$DEB_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.deb"
+          fi
+          if [ -n "$RPM_FILE" ]; then
+            cp "$RPM_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.rpm"
+            cp "$RPM_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.rpm"
+          fi
+          if [ -n "$APP_FILE" ]; then
+            cp "$APP_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+            chmod +x "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+            cp "$APP_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
+          fi
+
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build flatpak/dev.gitdrasil.app.yml
+          flatpak build-bundle flatpak-repo "release-out/Gitdrasil-linux-${{ matrix.arch }}.flatpak" dev.gitdrasil.app
+
+          (cd dist-stage && zip -r "../release-out/Gitdrasil-linux-${{ matrix.arch }}.zip" .)
+          ls -lh release-out/
+
+      - name: Upload ${{ matrix.os_label }} release assets
         uses: actions/upload-artifact@v4
         with:
-          name: gitdrasil-${{ matrix.os_label }}-zip
-          path: dist-zips/Gitdrasil-*.zip
+          name: gitdrasil-${{ matrix.os_label }}
+          path: release-out/*
 
   build-vscode-extension:
     name: Build VS Code Extension (.vsix)
@@ -134,32 +190,31 @@ jobs:
           name: gitdrasil-vscode-vsix
           path: dist-vsix/gitdrasil-vscode.vsix
 
-  publish-all-zips:
-    name: Bundle All Clients & Publish GitHub Release
+  publish-release:
+    name: Generate Checksums & Publish GitHub Release
     needs: [build-clients, build-vscode-extension]
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Download all platform client ZIPs and VS Code VSIX
+      - name: Download all OS installers and VS Code VSIX
         uses: actions/download-artifact@v4
         with:
-          path: all-artifacts
+          path: release-files
           merge-multiple: true
 
-      - name: Create combined all-clients ZIP
+      - name: Create combined all-clients archive & SHA256SUMS.txt
         run: |
           sudo apt-get update && sudo apt-get install -y zip
-          mkdir -p release-files
-          cp all-artifacts/Gitdrasil-*.zip release-files/
-          cp all-artifacts/gitdrasil-vscode.vsix release-files/
-          (cd release-files && zip -r "Gitdrasil-all-clients.zip" Gitdrasil-*.zip gitdrasil-vscode.vsix)
-          ls -lh release-files/
+          cd release-files
+          zip -r "Gitdrasil-all-clients.zip" Gitdrasil-*.zip gitdrasil-vscode.vsix || true
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
 
-      - name: Upload combined all-clients ZIP artifact
+      - name: Upload combined release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gitdrasil-all-clients-zip
-          path: release-files/Gitdrasil-all-clients.zip
+          name: gitdrasil-release-bundle
+          path: release-files/*
 
       - name: Determine release tag
         id: meta
@@ -170,23 +225,36 @@ jobs:
             echo "tag=${{ github.event.inputs.release_version || 'v0.2.0' }}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish GitHub Release with all ZIPs & VS Code Extension
+      - name: Publish GitHub Release with direct OS installers
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Gitdrasil Desktop & VS Code ${{ steps.meta.outputs.tag }}
+          name: Gitdrasil ${{ steps.meta.outputs.tag }}
           draft: false
           prerelease: false
           body: |
-            Cross-platform Tauri v2 desktop builds & VS Code extension for **Gitdrasil**:
-            - `Gitdrasil-macos-universal.zip` — macOS Apple Silicon + Intel (`.app` & `.dmg`)
-            - `Gitdrasil-windows-x64.zip` — Windows 64-bit (`Gitdrasil.exe`, `.msi`, NSIS installer)
-            - `Gitdrasil-linux-x64.zip` — Linux 64-bit (`.AppImage` & `.deb`)
-            - `gitdrasil-vscode.vsix` — VS Code sidebar extension (install via `code --install-extension gitdrasil-vscode.vsix`)
-            - `Gitdrasil-all-clients.zip` — All desktop platforms + VS Code extension bundled into one archive
+            ### Direct Desktop Installers & Extensions — Gitdrasil ${{ steps.meta.outputs.tag }}
+
+            | Platform | Direct Installer | Portable / Notes |
+            | --- | --- | --- |
+            | **macOS (Apple Silicon + Intel)** | `Gitdrasil-macos-universal.dmg` | `Gitdrasil-macos-universal.zip` (`.app` + `.dmg`) |
+            | **Windows (x64)** | `Gitdrasil-windows-x64-setup.exe` (NSIS) · `Gitdrasil-windows-x64.msi` (WiX) | `Gitdrasil-windows-x64-portable.zip` |
+            | **Debian / Ubuntu / Mint (x64)** | `Gitdrasil-linux-x64.deb` | `sudo apt install ./Gitdrasil-linux-x64.deb` |
+            | **Fedora / RHEL / openSUSE (x64)** | `Gitdrasil-linux-x64.rpm` | `sudo dnf install ./Gitdrasil-linux-x64.rpm` |
+            | **Universal Linux (x64)** | `Gitdrasil-linux-x64.AppImage` | `chmod +x Gitdrasil-linux-x64.AppImage` |
+            | **Linux Flatpak (x64)** | `Gitdrasil-linux-x64.flatpak` | `flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app` |
+            | **Linux ARM64** | `Gitdrasil-linux-arm64.deb` · `Gitdrasil-linux-arm64.rpm` · `Gitdrasil-linux-arm64.AppImage` · `Gitdrasil-linux-arm64.flatpak` | Raspberry Pi / ARM servers |
+            | **VS Code Sidebar Extension** | `gitdrasil-vscode.vsix` | `code --install-extension gitdrasil-vscode.vsix` |
+            | **All Platforms Bundle** | `Gitdrasil-all-clients.zip` | Includes all platform ZIPs + VSIX |
+            | **Checksums** | `SHA256SUMS.txt` | Verify with `sha256sum -c SHA256SUMS.txt` |
           files: |
-            release-files/Gitdrasil-macos-universal.zip
-            release-files/Gitdrasil-windows-x64.zip
-            release-files/Gitdrasil-linux-x64.zip
+            release-files/Gitdrasil-*.dmg
+            release-files/Gitdrasil-*.exe
+            release-files/Gitdrasil-*.msi
+            release-files/Gitdrasil-*.deb
+            release-files/Gitdrasil-*.rpm
+            release-files/Gitdrasil-*.AppImage
+            release-files/Gitdrasil-*.flatpak
+            release-files/Gitdrasil-*.zip
             release-files/gitdrasil-vscode.vsix
-            release-files/Gitdrasil-all-clients.zip
+            release-files/SHA256SUMS.txt

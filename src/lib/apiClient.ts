@@ -210,6 +210,45 @@ export async function uploadProviderSshKey(
   return data.key;
 }
 
+export type ReleaseAssetCategory =
+  | 'macos'
+  | 'windows'
+  | 'linux-deb'
+  | 'linux-rpm'
+  | 'linux-appimage'
+  | 'linux-flatpak'
+  | 'vscode'
+  | 'checksums'
+  | 'archive';
+
+export interface ReleaseAssetInfo {
+  id: number;
+  name: string;
+  size: number;
+  downloadCount: number;
+  downloadUrl: string;
+  category: ReleaseAssetCategory;
+  format: string;
+  arch: string;
+}
+
+export interface LatestReleaseResponse {
+  configuredRepo: string;
+  message?: string;
+  release: {
+    tagName: string;
+    name: string;
+    publishedAt: string;
+    htmlUrl: string;
+    assets: ReleaseAssetInfo[];
+  } | null;
+}
+
+export async function fetchLatestRelease(repo?: string): Promise<LatestReleaseResponse> {
+  const qs = repo && repo.trim() ? `?repo=${encodeURIComponent(repo.trim())}` : '';
+  return apiJson<LatestReleaseResponse>(`/api/releases/latest${qs}`);
+}
+
 export async function fetchAiBackends(): Promise<AiBackendStatus[]> {
   const data = await apiJson<{ backends: AiBackendStatus[] }>('/api/ai/status');
   return data.backends;

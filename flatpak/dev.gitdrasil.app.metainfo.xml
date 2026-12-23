@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.gitdrasil.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Gitdrasil</name>
+  <summary>Open-source visual Git client with commit graph, 3-way merge tool, and snapshot browser</summary>
+  <description>
+    <p>
+      Gitdrasil is an open-source visual Git client built with Tauri v2 and Rust.
+      Explore multi-lane commit graphs, resolve merge conflicts in a 3-way editor,
+      preview the repository tree at any branch, tag, or commit, inspect summarized
+      single-file change histories, and connect GitHub, GitLab, Bitbucket, or
+      self-hosted Git servers over OAuth2 and SSH.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.gitdrasil.app.desktop</launchable>
+  <url type="homepage">https://github.com/gitdrasil/gitdrasil</url>
+  <developer id="dev.gitdrasil">
+    <name>Gitdrasil Contributors</name>
+  </developer>
+  <categories>
+    <category>Development</category>
+    <category>RevisionControl</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.2.0" date="2026-12-23">
+      <description>
+        <p>Initial cross-platform desktop release with customizable themes, system snapshot preview, single-file history summaries, and universal OAuth2/SSH Git provider support.</p>
+      </description>
+    </release>
+  </releases>
+</component>
