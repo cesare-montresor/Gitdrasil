@@ -1,50 +1,280 @@
-name: Release Gitdrasil Desktop
+name: Release Gitdrasil (release branch)
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - release
   workflow_dispatch:
     inputs:
-      release_version:
-        description: 'Version tag to publish (e.g. v0.2.0)'
-        required: true
-        default: 'v0.2.0'
+      force_rebuild:
+        description: 'Force rebuild & republish even if VERSION tag/assets already exist'
+        type: boolean
+        required: false
+        default: false
+      skip_marketplaces:
+        description: 'Skip VS Code Marketplace / Open VSX / Homebrew tap publishing'
+        type: boolean
+        required: false
+        default: false
+      skip_pages:
+        description: 'Skip GitHub Pages website, docs & web demo deployment'
+        type: boolean
+        required: false
+        default: false
+      update_pages_only:
+        description: 'Refresh GitHub Pages website, docs & web demo without rebuilding desktop binaries'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: gitdrasil-release-pipeline
+  cancel-in-progress: false
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Preflight Gatekeeper: compare VERSION against Git tags, GitHub Release
+  #    assets, and registries. Stops immediately if everything is complete, or
+  #    schedules ONLY the missing parts.
+  # ---------------------------------------------------------------------------
+  plan:
+    name: Check VERSION vs Tags & Release Assets
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.inspect.outputs.version }}
+      tag: ${{ steps.inspect.outputs.tag }}
+      should_stop: ${{ steps.inspect.outputs.should_stop }}
+      tag_exists: ${{ steps.inspect.outputs.tag_exists }}
+      release_exists: ${{ steps.inspect.outputs.release_exists }}
+      need_clients: ${{ steps.inspect.outputs.need_clients }}
+      missing_clients_matrix: ${{ steps.inspect.outputs.missing_clients_matrix }}
+      need_vscode: ${{ steps.inspect.outputs.need_vscode }}
+      need_release_publish: ${{ steps.inspect.outputs.need_release_publish }}
+      need_marketplaces: ${{ steps.inspect.outputs.need_marketplaces }}
+      need_pages: ${{ steps.inspect.outputs.need_pages }}
+      openvsx_published: ${{ steps.inspect.outputs.openvsx_published }}
+
+    steps:
+      - name: Checkout release branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Inspect VERSION, Git tags, GitHub Release assets & registries
+        id: inspect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_REBUILD: ${{ github.event.inputs.force_rebuild == 'true' && 'true' || 'false' }}
+          SKIP_MARKETPLACES: ${{ github.event.inputs.skip_marketplaces == 'true' && 'true' || 'false' }}
+          SKIP_PAGES: ${{ github.event.inputs.skip_pages == 'true' && 'true' || 'false' }}
+          UPDATE_PAGES_ONLY: ${{ github.event.inputs.update_pages_only == 'true' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -f VERSION ]; then
+            echo "::error::VERSION file is missing at repository root."
+            exit 1
+          fi
+
+          export VERSION="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semantic version in VERSION: '$VERSION'"
+            exit 1
+          fi
+          export TAG="v${VERSION}"
+
+          # Check whether Git tag exists on origin
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            export TAG_EXISTS="true"
+          else
+            export TAG_EXISTS="false"
+          fi
+
+          # Check whether GitHub Release exists and list its current assets
+          export EXISTING_ASSETS_JSON="[]"
+          if gh release view "${TAG}" --json assets > release-meta.json 2>/dev/null; then
+            export RELEASE_EXISTS="true"
+            export EXISTING_ASSETS_JSON="$(jq -c '[.assets[].name]' release-meta.json)"
+          else
+            export RELEASE_EXISTS="false"
+          fi
+
+          # Check Open VSX publication status (public read API)
+          export OPENVSX_PUBLISHED="false"
+          if curl -fsSL "https://open-vsx.org/api/gitdrasil/gitdrasil-vscode/${VERSION}" >/dev/null 2>&1; then
+            export OPENVSX_PUBLISHED="true"
+          fi
+
+          # Extract release notes from CHANGELOG.md (with git log fallback)
+          mkdir -p plan-out
+          node scripts/release-tools.mjs extract-notes "${VERSION}" plan-out/release-notes.md
+
+          # Evaluate missing components with Node.js for exact JSON output
+          node - <<'NODE'
+          const fs = require('node:fs');
+
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const force = process.env.FORCE_REBUILD === 'true';
+          const skipMarketplaces = process.env.SKIP_MARKETPLACES === 'true';
+          const skipPages = process.env.SKIP_PAGES === 'true';
+          const tagExists = process.env.TAG_EXISTS === 'true';
+          const releaseExists = process.env.RELEASE_EXISTS === 'true';
+          const openvsxPublished = process.env.OPENVSX_PUBLISHED === 'true';
+          const existing = new Set(JSON.parse(process.env.EXISTING_ASSETS_JSON || '[]'));
+
+          const allTargets = [
+            {
+              os_label: 'macos-universal',
+              runner: 'macos-latest',
+              platform: 'macos',
+              arch: 'universal',
+              tauri_args: '--target universal-apple-darwin --bundles dmg,app',
+              target_dir: 'src-tauri/target/universal-apple-darwin/release/bundle',
+              required: ['Gitdrasil-macos-universal.dmg', 'Gitdrasil-macos-universal.zip'],
+            },
+            {
+              os_label: 'windows-x64',
+              runner: 'windows-latest',
+              platform: 'windows',
+              arch: 'x64',
+              tauri_args: '--bundles nsis,msi',
+              target_dir: 'src-tauri/target/release/bundle',
+              required: [
+                'Gitdrasil-windows-x64-setup.exe',
+                'Gitdrasil-windows-x64.msi',
+                'Gitdrasil-windows-x64-portable.zip',
+              ],
+            },
+            {
+              os_label: 'linux-x64',
+              runner: 'ubuntu-22.04',
+              platform: 'linux',
+              arch: 'x64',
+              tauri_args: '--bundles deb,rpm,appimage',
+              target_dir: 'src-tauri/target/release/bundle',
+              required: [
+                'Gitdrasil-linux-x64.deb',
+                'Gitdrasil-linux-x64.rpm',
+                'Gitdrasil-linux-x64.AppImage',
+                'Gitdrasil-linux-x64.flatpak',
+                'Gitdrasil-linux-x64.zip',
+              ],
+            },
+            {
+              os_label: 'linux-arm64',
+              runner: 'ubuntu-24.04-arm',
+              platform: 'linux',
+              arch: 'arm64',
+              tauri_args: '--bundles deb,rpm,appimage',
+              target_dir: 'src-tauri/target/release/bundle',
+              required: [
+                'Gitdrasil-linux-arm64.deb',
+                'Gitdrasil-linux-arm64.rpm',
+                'Gitdrasil-linux-arm64.AppImage',
+                'Gitdrasil-linux-arm64.flatpak',
+                'Gitdrasil-linux-arm64.zip',
+              ],
+            },
+          ];
+
+          const missingTargets = allTargets
+            .filter((t) => force || t.required.some((f) => !existing.has(f)))
+            .map(({ required, ...matrixEntry }) => matrixEntry);
+
+          const needClients = process.env.UPDATE_PAGES_ONLY === 'true' ? false : missingTargets.length > 0;
+          const needVscode = process.env.UPDATE_PAGES_ONLY === 'true' ? false : (force || !existing.has('gitdrasil-vscode.vsix'));
+          const needChecksumsOrManifests =
+            process.env.UPDATE_PAGES_ONLY === 'true'
+              ? false
+              : (force ||
+                !existing.has('SHA256SUMS.txt') ||
+                !existing.has('Gitdrasil-all-clients.zip') ||
+                !existing.has('package-manifests.zip'));
+
+          const needReleasePublish =
+            process.env.UPDATE_PAGES_ONLY === 'true'
+              ? false
+              : (force || !tagExists || !releaseExists || needClients || needVscode || needChecksumsOrManifests);
+          const needMarketplaces =
+            process.env.UPDATE_PAGES_ONLY === 'true'
+              ? false
+              : (!skipMarketplaces && (force || needReleasePublish || !openvsxPublished));
+          const needPages = !skipPages && (process.env.UPDATE_PAGES_ONLY === 'true' || force || needReleasePublish);
+          const shouldStop = !force && !needReleasePublish && !needMarketplaces && !needPages;
+
+          const out = process.env.GITHUB_OUTPUT;
+          const writeOut = (k, v) => fs.appendFileSync(out, `${k}=${v}\n`);
+          writeOut('version', version);
+          writeOut('tag', tag);
+          writeOut('should_stop', String(shouldStop));
+          writeOut('tag_exists', String(tagExists));
+          writeOut('release_exists', String(releaseExists));
+          writeOut('need_clients', String(needClients));
+          writeOut('missing_clients_matrix', JSON.stringify(missingTargets));
+          writeOut('need_vscode', String(needVscode));
+          writeOut('need_release_publish', String(needReleasePublish));
+          writeOut('need_marketplaces', String(needMarketplaces));
+          writeOut('need_pages', String(needPages));
+          writeOut('openvsx_published', String(openvsxPublished));
+
+          // Write clear GitHub Actions Job Summary
+          const summaryLines = [
+            `## Gitdrasil Release Plan — \`${tag}\``,
+            '',
+            `- **VERSION file**: \`${version}\``,
+            `- **Git tag \`${tag}\`**: ${tagExists ? '✅ Exists' : '🆕 Will create'}`,
+            `- **GitHub Release**: ${releaseExists ? '✅ Exists (incremental mode)' : '🆕 Will create'}`,
+            `- **Force rebuild**: \`${force}\``,
+            '',
+            '| Component | Status | Action |',
+            '| --- | --- | --- |',
+            ...allTargets.map((t) => {
+              const missing = t.required.filter((f) => !existing.has(f));
+              const ok = !force && missing.length === 0;
+              return `| **${t.os_label}** | ${ok ? '✅ Complete' : `⚠️ Missing (${missing.length})`} | ${ok || !needClients ? 'Skip' : 'Build'} |`;
+            }),
+            `| **VS Code Extension (.vsix)** | ${!needVscode ? '✅ Complete' : '⚠️ Missing'} | ${!needVscode ? 'Skip' : 'Build'} |`,
+            `| **Checksums & Package Manifests** | ${!needChecksumsOrManifests ? '✅ Complete' : '⚠️ Needs update'} | ${!needChecksumsOrManifests ? 'Skip' : 'Generate'} |`,
+            `| **Marketplaces (VSCE / Open VSX)** | ${openvsxPublished ? '✅ Live on Open VSX' : '⏳ Pending'} | ${needMarketplaces ? 'Check & Publish' : 'Skip'} |`,
+            `| **GitHub Pages (Site + Docs + Web Demo)** | ${needPages ? '⏳ Queued' : '✅ Up to date'} | ${needPages ? 'Build & Deploy' : 'Skip'} |`,
+            '',
+            shouldStop
+              ? '> **All artifacts, tags, and releases for `' + tag + '` are already complete. Stopping workflow cleanly.**'
+              : '> Proceeding to build and publish only the missing components listed above.',
+          ];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryLines.join('\n') + '\n');
+          NODE
+
+      - name: Upload extracted changelog notes
+        if: steps.inspect.outputs.should_stop != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: plan-out/release-notes.md
+
+  # ---------------------------------------------------------------------------
+  # 2. Build ONLY missing desktop OS clients
+  # ---------------------------------------------------------------------------
   build-clients:
     name: Build ${{ matrix.os_label }}
+    needs: [plan]
+    if: needs.plan.outputs.should_stop != 'true' && needs.plan.outputs.need_clients == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os_label: macos-universal
-            runner: macos-latest
-            platform: macos
-            arch: universal
-            tauri_args: '--target universal-apple-darwin --bundles dmg,app'
-            target_dir: 'src-tauri/target/universal-apple-darwin/release/bundle'
-          - os_label: windows-x64
-            runner: windows-latest
-            platform: windows
-            arch: x64
-            tauri_args: '--bundles nsis,msi'
-            target_dir: 'src-tauri/target/release/bundle'
-          - os_label: linux-x64
-            runner: ubuntu-22.04
-            platform: linux
-            arch: x64
-            tauri_args: '--bundles deb,rpm,appimage'
-            target_dir: 'src-tauri/target/release/bundle'
-          - os_label: linux-arm64
-            runner: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
-            tauri_args: '--bundles deb,rpm,appimage'
-            target_dir: 'src-tauri/target/release/bundle'
+        include: ${{ fromJson(needs.plan.outputs.missing_clients_matrix) }}
 
     runs-on: ${{ matrix.runner }}
 
@@ -56,6 +286,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Sync VERSION across manifests
+        run: node scripts/release-tools.mjs sync
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -159,8 +392,13 @@ jobs:
           name: gitdrasil-${{ matrix.os_label }}
           path: release-out/*
 
+  # ---------------------------------------------------------------------------
+  # 3. Build VS Code extension (.vsix) ONLY if missing
+  # ---------------------------------------------------------------------------
   build-vscode-extension:
     name: Build VS Code Extension (.vsix)
+    needs: [plan]
+    if: needs.plan.outputs.should_stop != 'true' && needs.plan.outputs.need_vscode == 'true'
     runs-on: ubuntu-22.04
 
     steps:
@@ -171,6 +409,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Sync VERSION into extension manifest
+        run: node scripts/release-tools.mjs sync
 
       - name: Install extension dependencies
         working-directory: vscode-extension
@@ -190,71 +431,300 @@ jobs:
           name: gitdrasil-vscode-vsix
           path: dist-vsix/gitdrasil-vscode.vsix
 
+  # ---------------------------------------------------------------------------
+  # 4. Tag, merge existing + newly built assets, generate checksums & package
+  #    manifests (Homebrew, AUR, Winget), and create/update GitHub Release
+  # ---------------------------------------------------------------------------
   publish-release:
-    name: Generate Checksums & Publish GitHub Release
-    needs: [build-clients, build-vscode-extension]
+    name: Tag, Checksums, Manifests & GitHub Release
+    needs: [plan, build-clients, build-vscode-extension]
+    if: >-
+      always() &&
+      needs.plan.outputs.should_stop != 'true' &&
+      needs.plan.outputs.need_release_publish == 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Download all OS installers and VS Code VSIX
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Create & push Git tag if missing
+        if: needs.plan.outputs.tag_exists != 'true'
+        run: |
+          TAG="${{ needs.plan.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Gitdrasil ${TAG}"
+          git push origin "${TAG}"
+
+      - name: Download previously published release assets (if incremental update)
+        if: needs.plan.outputs.release_exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-files
+          gh release download "${{ needs.plan.outputs.tag }}" --dir release-files --clobber || true
+
+      - name: Overlay newly built OS installers & VS Code VSIX
         uses: actions/download-artifact@v4
         with:
+          pattern: gitdrasil-*
           path: release-files
           merge-multiple: true
 
-      - name: Create combined all-clients archive & SHA256SUMS.txt
+      - name: Download extracted changelog notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: meta-notes
+
+      - name: Build combined archive, SHA256SUMS.txt & package manifests
         run: |
           sudo apt-get update && sudo apt-get install -y zip
+          mkdir -p release-files package-manifests
           cd release-files
-          zip -r "Gitdrasil-all-clients.zip" Gitdrasil-*.zip gitdrasil-vscode.vsix || true
+          rm -f Gitdrasil-all-clients.zip SHA256SUMS.txt package-manifests.zip
+          shopt -s nullglob
+          ZIP_INPUTS=(Gitdrasil-*.zip gitdrasil-vscode.vsix)
+          if [ "${#ZIP_INPUTS[@]}" -gt 0 ]; then
+            zip -r "Gitdrasil-all-clients.zip" "${ZIP_INPUTS[@]}" || true
+          fi
           sha256sum * > SHA256SUMS.txt
-          ls -lh
+          cd ..
 
-      - name: Upload combined release bundle artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gitdrasil-release-bundle
-          path: release-files/*
+          node scripts/release-tools.mjs generate-manifests \
+            "${{ needs.plan.outputs.version }}" \
+            "${{ github.repository }}" \
+            "release-files/SHA256SUMS.txt" \
+            "package-manifests"
 
-      - name: Determine release tag
-        id: meta
+          (cd package-manifests && zip -r "../release-files/package-manifests.zip" .)
+          (cd release-files && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-files/
+
+      - name: Compose release body from CHANGELOG.md + download table
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          TAG="${{ needs.plan.outputs.tag }}"
+          {
+            cat meta-notes/release-notes.md
+            echo ""
+            echo "---"
+            echo ""
+            echo "### Direct Desktop Installers & Extensions — Gitdrasil ${TAG}"
+            echo ""
+            echo "| Platform | Direct Installer | Install / Notes |"
+            echo "| --- | --- | --- |"
+            echo "| **macOS (Apple Silicon + Intel)** | \`Gitdrasil-macos-universal.dmg\` | \`Gitdrasil-macos-universal.zip\` (\`.app\` + \`.dmg\`) |"
+            echo "| **Windows (x64)** | \`Gitdrasil-windows-x64-setup.exe\` (NSIS) · \`Gitdrasil-windows-x64.msi\` (WiX) | \`Gitdrasil-windows-x64-portable.zip\` |"
+            echo "| **Debian / Ubuntu / Mint (x64)** | \`Gitdrasil-linux-x64.deb\` | \`sudo apt install ./Gitdrasil-linux-x64.deb\` |"
+            echo "| **Fedora / RHEL / openSUSE (x64)** | \`Gitdrasil-linux-x64.rpm\` | \`sudo dnf install ./Gitdrasil-linux-x64.rpm\` |"
+            echo "| **Universal Linux (x64)** | \`Gitdrasil-linux-x64.AppImage\` | \`chmod +x Gitdrasil-linux-x64.AppImage\` |"
+            echo "| **Linux Flatpak (x64)** | \`Gitdrasil-linux-x64.flatpak\` | \`flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app\` |"
+            echo "| **Linux ARM64** | \`Gitdrasil-linux-arm64.deb\` · \`Gitdrasil-linux-arm64.rpm\` · \`Gitdrasil-linux-arm64.AppImage\` · \`Gitdrasil-linux-arm64.flatpak\` | Raspberry Pi / ARM Linux |"
+            echo "| **VS Code Sidebar Extension** | \`gitdrasil-vscode.vsix\` | \`code --install-extension gitdrasil-vscode.vsix\` |"
+            echo "| **Package Manager Manifests** | \`package-manifests.zip\` | Homebrew Cask (\`gitdrasil.rb\`), AUR \`PKGBUILD\`, Winget YAML, Flathub summary |"
+            echo "| **All Platforms Bundle** | \`Gitdrasil-all-clients.zip\` | Includes all platform ZIPs + VSIX |"
+            echo "| **Checksums** | \`SHA256SUMS.txt\` | Verify with \`sha256sum -c SHA256SUMS.txt\` |"
+          } > release-body.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.plan.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "Gitdrasil ${TAG}" --notes-file release-body.md
+            gh release upload "${TAG}" release-files/* --clobber
           else
-            echo "tag=${{ github.event.inputs.release_version || 'v0.2.0' }}" >> "$GITHUB_OUTPUT"
+            gh release create "${TAG}" release-files/* \
+              --title "Gitdrasil ${TAG}" \
+              --notes-file release-body.md
           fi
 
-      - name: Publish GitHub Release with direct OS installers
-        uses: softprops/action-gh-release@v2
+      - name: Upload distribution bundle for downstream marketplaces & Pages
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Gitdrasil ${{ steps.meta.outputs.tag }}
-          draft: false
-          prerelease: false
-          body: |
-            ### Direct Desktop Installers & Extensions — Gitdrasil ${{ steps.meta.outputs.tag }}
-
-            | Platform | Direct Installer | Portable / Notes |
-            | --- | --- | --- |
-            | **macOS (Apple Silicon + Intel)** | `Gitdrasil-macos-universal.dmg` | `Gitdrasil-macos-universal.zip` (`.app` + `.dmg`) |
-            | **Windows (x64)** | `Gitdrasil-windows-x64-setup.exe` (NSIS) · `Gitdrasil-windows-x64.msi` (WiX) | `Gitdrasil-windows-x64-portable.zip` |
-            | **Debian / Ubuntu / Mint (x64)** | `Gitdrasil-linux-x64.deb` | `sudo apt install ./Gitdrasil-linux-x64.deb` |
-            | **Fedora / RHEL / openSUSE (x64)** | `Gitdrasil-linux-x64.rpm` | `sudo dnf install ./Gitdrasil-linux-x64.rpm` |
-            | **Universal Linux (x64)** | `Gitdrasil-linux-x64.AppImage` | `chmod +x Gitdrasil-linux-x64.AppImage` |
-            | **Linux Flatpak (x64)** | `Gitdrasil-linux-x64.flatpak` | `flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app` |
-            | **Linux ARM64** | `Gitdrasil-linux-arm64.deb` · `Gitdrasil-linux-arm64.rpm` · `Gitdrasil-linux-arm64.AppImage` · `Gitdrasil-linux-arm64.flatpak` | Raspberry Pi / ARM servers |
-            | **VS Code Sidebar Extension** | `gitdrasil-vscode.vsix` | `code --install-extension gitdrasil-vscode.vsix` |
-            | **All Platforms Bundle** | `Gitdrasil-all-clients.zip` | Includes all platform ZIPs + VSIX |
-            | **Checksums** | `SHA256SUMS.txt` | Verify with `sha256sum -c SHA256SUMS.txt` |
-          files: |
-            release-files/Gitdrasil-*.dmg
-            release-files/Gitdrasil-*.exe
-            release-files/Gitdrasil-*.msi
-            release-files/Gitdrasil-*.deb
-            release-files/Gitdrasil-*.rpm
-            release-files/Gitdrasil-*.AppImage
-            release-files/Gitdrasil-*.flatpak
-            release-files/Gitdrasil-*.zip
-            release-files/gitdrasil-vscode.vsix
+          name: release-distribution-context
+          path: |
             release-files/SHA256SUMS.txt
+            release-files/gitdrasil-vscode.vsix
+            package-manifests/*
+            meta-notes/release-notes.md
+
+  # ---------------------------------------------------------------------------
+  # 5. Publish to Marketplaces & Package Repositories (idempotent, secret-gated)
+  # ---------------------------------------------------------------------------
+  publish-marketplaces:
+    name: Publish to Marketplaces (VSCE, Open VSX, Homebrew)
+    needs: [plan, publish-release]
+    if: >-
+      always() &&
+      needs.plan.outputs.should_stop != 'true' &&
+      needs.plan.outputs.need_marketplaces == 'true' &&
+      needs.plan.result == 'success' &&
+      (needs.publish-release.result == 'success' || needs.publish-release.result == 'skipped')
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Retrieve release assets (artifact or existing GitHub Release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist-ctx
+          gh release download "${{ needs.plan.outputs.tag }}" \
+            --pattern "gitdrasil-vscode.vsix" \
+            --pattern "package-manifests.zip" \
+            --dir dist-ctx --clobber || true
+          if [ -f dist-ctx/package-manifests.zip ]; then
+            unzip -o dist-ctx/package-manifests.zip -d dist-ctx/manifests
+          fi
+
+      - name: Publish to VS Code Marketplace (if VSCE_PAT secret is configured)
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "${VSCE_PAT}" ]; then
+            echo "- **VS Code Marketplace**: ⏭️ Skipped (\`VSCE_PAT\` secret not configured)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ ! -f dist-ctx/gitdrasil-vscode.vsix ]; then
+            echo "- **VS Code Marketplace**: ⚠️ Skipped (\`gitdrasil-vscode.vsix\` not found)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if npx --yes @vscode/vsce publish --packagePath dist-ctx/gitdrasil-vscode.vsix --pat "${VSCE_PAT}" --skip-duplicate; then
+            echo "- **VS Code Marketplace**: ✅ Published v${{ needs.plan.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **VS Code Marketplace**: ⚠️ Already published or skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish to Open VSX Registry (if OVSX_PAT secret is configured)
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ "${{ needs.plan.outputs.openvsx_published }}" = "true" ] && [ "${{ github.event.inputs.force_rebuild }}" != "true" ]; then
+            echo "- **Open VSX Registry**: ✅ Already published v${{ needs.plan.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "${OVSX_PAT}" ]; then
+            echo "- **Open VSX Registry**: ⏭️ Skipped (\`OVSX_PAT\` secret not configured)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ ! -f dist-ctx/gitdrasil-vscode.vsix ]; then
+            echo "- **Open VSX Registry**: ⚠️ Skipped (\`gitdrasil-vscode.vsix\` not found)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npx --yes ovsx publish dist-ctx/gitdrasil-vscode.vsix -p "${OVSX_PAT}" --skip-duplicate
+          echo "- **Open VSX Registry**: ✅ Published v${{ needs.plan.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update Homebrew Tap Cask (if HOMEBREW_TAP_TOKEN & HOMEBREW_TAP_REPO are configured)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+        run: |
+          if [ -z "${TAP_TOKEN}" ] || [ -z "${TAP_REPO}" ]; then
+            echo "- **Homebrew Tap**: ⏭️ Skipped (\`HOMEBREW_TAP_TOKEN\` / \`HOMEBREW_TAP_REPO\` not configured — cask included in \`package-manifests.zip\`)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
+          mkdir -p tap-repo/Casks
+          cp dist-ctx/manifests/gitdrasil.rb tap-repo/Casks/gitdrasil.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "- **Homebrew Tap**: ✅ Already up to date" >> "$GITHUB_STEP_SUMMARY"
+          else
+            git add Casks/gitdrasil.rb
+            git commit -m "gitdrasil ${{ needs.plan.outputs.version }}"
+            git push origin HEAD
+            echo "- **Homebrew Tap**: ✅ Updated \`${TAP_REPO}\` to v${{ needs.plan.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # ---------------------------------------------------------------------------
+  # 6. Build & Deploy GitHub Pages (Project Website, Screenshots, Docs,
+  #    Changelog, and Client-Only Interactive Web Demo at /demo/)
+  # ---------------------------------------------------------------------------
+  publish-github-pages:
+    name: Deploy GitHub Pages (Site, Docs & Web Demo)
+    needs: [plan, publish-release]
+    if: >-
+      always() &&
+      needs.plan.outputs.should_stop != 'true' &&
+      needs.plan.outputs.need_pages == 'true' &&
+      needs.plan.result == 'success' &&
+      (needs.publish-release.result == 'success' || needs.publish-release.result == 'skipped')
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build client-only Web Demo bundle (relative paths for /demo/)
+        env:
+          VITE_BASE_PATH: './'
+        run: |
+          npm install
+          npm run build
+
+      - name: Download checksums & extract changelog notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p pages-ctx
+          gh release download "${{ needs.plan.outputs.tag }}" \
+            --pattern "SHA256SUMS.txt" \
+            --dir pages-ctx --clobber || true
+          node scripts/release-tools.mjs extract-notes "${{ needs.plan.outputs.version }}" pages-ctx/release-notes.md
+
+      - name: Generate GitHub Pages website, docs, changelog, screenshots & /demo/
+        run: |
+          node scripts/release-tools.mjs generate-pages \
+            "${{ needs.plan.outputs.version }}" \
+            "${{ github.repository }}" \
+            "pages-ctx/SHA256SUMS.txt" \
+            "pages-ctx/release-notes.md" \
+            "pages-dist" \
+            --demo-dir dist
+          ls -lh pages-dist/ pages-dist/screenshots/ pages-dist/demo/
+
+      - name: Configure GitHub Pages
+        id: pages-config
+        continue-on-error: true
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: steps.pages-config.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        if: steps.pages-config.outcome == 'success'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4

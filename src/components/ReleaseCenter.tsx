@@ -407,7 +407,12 @@ export const ReleaseCenter: React.FC<ReleaseCenterProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => copyCmd('tag-release', 'git tag v0.2.0 && git push origin v0.2.0')}
+            onClick={() =>
+              copyCmd(
+                'tag-release',
+                'npm run version:sync && git checkout -B release && git push origin release'
+              )
+            }
             className="flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline"
           >
             {copiedKey === 'tag-release' ? (
@@ -415,26 +420,43 @@ export const ReleaseCenter: React.FC<ReleaseCenterProps> = ({
             ) : (
               <Copy className="w-3 h-3" />
             )}
-            <span>{copiedKey === 'tag-release' ? 'Copied' : 'Copy Tag Command'}</span>
+            <span>{copiedKey === 'tag-release' ? 'Copied' : 'Copy Release Command'}</span>
           </button>
         </div>
 
         <pre className="p-3 rounded bg-[var(--surface-canvas)] border border-[var(--border-subtle)] font-mono text-[11.5px] text-[var(--text-primary)] leading-5 overflow-x-auto">
-{`# 1. Push repository to GitHub and tag a release — GitHub Actions builds ALL OS installers automatically:
-git tag v0.2.0 && git push origin v0.2.0
-#    Outputs: .dmg (macOS Universal), .exe & .msi (Windows x64),
-#             .deb, .rpm, .AppImage, .flatpak (Linux x64 & ARM64), .vsix, .zip & SHA256SUMS.txt
+{`# 1. Bump VERSION & CHANGELOG.md, sync manifests, and push to the "release" branch:
+npm run version:sync && git checkout -B release && git push origin release
+#    GitHub Actions compares VERSION against Git tags & GitHub Release assets:
+#    - Stops immediately if all artifacts for v<VERSION> are already published
+#    - Otherwise builds ONLY missing targets (.dmg, .exe, .msi, .deb, .rpm, .AppImage, .flatpak, .vsix)
+#    - Publishes tag, GitHub Release + CHANGELOG notes, Homebrew/AUR/Winget manifests,
+#      VS Code Marketplace / Open VSX (when PAT secrets are set), and GitHub Pages
+#      (project site + screenshots + docs + changelog + client-only /demo/ web app)
 
-# 2. Or build native installers directly on your current machine:
+# 2. Or build native installers / GitHub Pages site locally:
 ./scripts/build-release.sh            # macOS (.dmg) or Linux (.deb, .rpm, .AppImage, .flatpak)
-npm run tauri:build:win               # Windows (.exe NSIS + .msi WiX)`}
+npm run tauri:build:win               # Windows (.exe NSIS + .msi WiX)
+npm run pages:build                   # Static GitHub Pages site + docs + live /demo/ bundle`}
         </pre>
 
         <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-md bg-[var(--surface-canvas)] text-xs">
           <div className="px-3 py-2 flex items-center justify-between gap-4">
+            <span className="font-mono text-[var(--text-primary)]">VERSION &amp; CHANGELOG.md</span>
+            <span className="text-[var(--text-muted)] text-right">
+              Single source of truth checked against tags, release assets &amp; release notes
+            </span>
+          </div>
+          <div className="px-3 py-2 flex items-center justify-between gap-4">
             <span className="font-mono text-[var(--text-primary)]">.github/workflows/release.yml</span>
             <span className="text-[var(--text-muted)] text-right">
-              4-OS GitHub Actions matrix (macOS Universal, Windows x64, Linux x64 &amp; ARM64)
+              release-branch gatekeeper, incremental OS matrix, VSCE/Open VSX, Homebrew &amp; Pages
+            </span>
+          </div>
+          <div className="px-3 py-2 flex items-center justify-between gap-4">
+            <span className="font-mono text-[var(--text-primary)]">scripts/release-tools.mjs</span>
+            <span className="text-[var(--text-muted)] text-right">
+              Manifest sync, CHANGELOG parser, package manifests &amp; GitHub Pages + /demo/ generator
             </span>
           </div>
           <div className="px-3 py-2 flex items-center justify-between gap-4">

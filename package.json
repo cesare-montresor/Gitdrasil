@@ -13,7 +13,10 @@
     "tauri:build:mac": "npx @tauri-apps/cli build --target universal-apple-darwin --bundles dmg,app",
     "tauri:build:win": "npx @tauri-apps/cli build --bundles nsis,msi",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "version:sync": "node scripts/release-tools.mjs sync",
+    "version:verify": "node scripts/release-tools.mjs verify",
+    "pages:build": "VITE_BASE_PATH=./ vite build && node scripts/release-tools.mjs generate-pages '' gitdrasil/gitdrasil '' '' pages-dist --demo-dir dist",
+    "clean": "rm -rf dist pages-dist server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

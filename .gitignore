@@ -1,6 +1,10 @@
 node_modules/
 build/
 dist/
+dist-releases/
+pages-dist/
+flatpak-build/
+flatpak-repo/
 coverage/
 .DS_Store
 *.log

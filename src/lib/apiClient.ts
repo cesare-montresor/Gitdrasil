@@ -244,9 +244,89 @@ export interface LatestReleaseResponse {
   } | null;
 }
 
+function classifyAssetClientSide(fileName: string): {
+  category: ReleaseAssetCategory;
+  format: string;
+  arch: string;
+} {
+  const lower = fileName.toLowerCase();
+  const arch = lower.includes('universal')
+    ? 'Universal (Apple Silicon + Intel)'
+    : lower.includes('arm64') || lower.includes('aarch64')
+      ? 'ARM64'
+      : lower.includes('x64') || lower.includes('x86_64') || lower.includes('amd64')
+        ? 'x64'
+        : 'All';
+  if (lower.endsWith('.dmg')) return { category: 'macos', format: 'macOS Installer (.dmg)', arch };
+  if (lower.endsWith('.exe')) return { category: 'windows', format: 'Windows Setup (.exe)', arch };
+  if (lower.endsWith('.msi')) return { category: 'windows', format: 'Windows MSI (.msi)', arch };
+  if (lower.endsWith('.deb')) return { category: 'linux-deb', format: 'Debian / Ubuntu (.deb)', arch };
+  if (lower.endsWith('.rpm')) return { category: 'linux-rpm', format: 'Fedora / RHEL / SUSE (.rpm)', arch };
+  if (lower.endsWith('.appimage')) return { category: 'linux-appimage', format: 'Linux Portable (.AppImage)', arch };
+  if (lower.endsWith('.flatpak')) return { category: 'linux-flatpak', format: 'Linux Flatpak (.flatpak)', arch };
+  if (lower.endsWith('.vsix')) return { category: 'vscode', format: 'VS Code Extension (.vsix)', arch: 'All' };
+  if (lower.includes('sha256')) return { category: 'checksums', format: 'SHA-256 Checksums', arch: 'All' };
+  return { category: 'archive', format: 'Portable Archive (.zip)', arch };
+}
+
 export async function fetchLatestRelease(repo?: string): Promise<LatestReleaseResponse> {
-  const qs = repo && repo.trim() ? `?repo=${encodeURIComponent(repo.trim())}` : '';
-  return apiJson<LatestReleaseResponse>(`/api/releases/latest${qs}`);
+  const cleaned = repo?.trim() || '';
+  const qs = cleaned ? `?repo=${encodeURIComponent(cleaned)}` : '';
+  try {
+    return await apiJson<LatestReleaseResponse>(`/api/releases/latest${qs}`);
+  } catch (err) {
+    // Static hosting fallback (e.g. GitHub Pages client-only web demo)
+    if (!cleaned || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(cleaned)) {
+      return {
+        configuredRepo: cleaned,
+        release: null,
+        message: 'Enter your GitHub repository (owner/repo) to load published installers.',
+      };
+    }
+    const ghResp = await fetch(`https://api.github.com/repos/${cleaned}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (ghResp.status === 404) {
+      return {
+        configuredRepo: cleaned,
+        release: null,
+        message: `No published GitHub Releases found yet for ${cleaned}.`,
+      };
+    }
+    if (!ghResp.ok) {
+      throw err instanceof Error ? err : new Error(`GitHub Releases API returned ${ghResp.status}`);
+    }
+    const raw = (await ghResp.json()) as {
+      tag_name: string;
+      name?: string;
+      published_at?: string;
+      html_url: string;
+      assets?: Array<{
+        id: number;
+        name: string;
+        size: number;
+        download_count: number;
+        browser_download_url: string;
+      }>;
+    };
+    return {
+      configuredRepo: cleaned,
+      release: {
+        tagName: raw.tag_name,
+        name: raw.name || raw.tag_name,
+        publishedAt: raw.published_at || '',
+        htmlUrl: raw.html_url,
+        assets: (raw.assets ?? []).map((a) => ({
+          id: a.id,
+          name: a.name,
+          size: a.size,
+          downloadCount: a.download_count,
+          downloadUrl: a.browser_download_url,
+          ...classifyAssetClientSide(a.name),
+        })),
+      },
+    };
+  }
 }
 
 export async function fetchAiBackends(): Promise<AiBackendStatus[]> {
