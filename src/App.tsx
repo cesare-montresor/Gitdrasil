@@ -53,6 +53,28 @@ import {
 } from './git/engine';
 import { GitProviderId } from './lib/apiClient';
 import {
+  RecentLocalRepo,
+  cloneNativeRepoSnapshot,
+  deleteNativeWorkingFile,
+  getDesktopRuntimeInfo,
+  getNativeCommitChanges,
+  hydrateNativeRepo,
+  initNativeRepoSnapshot,
+  isTauriDesktop,
+  loadRecentLocalRepos,
+  loadSavedActiveTabId,
+  loadSavedNativeRepoPaths,
+  openNativeRepoSnapshot,
+  pickNativeFolder,
+  recordRecentLocalRepo,
+  removeRecentLocalRepo,
+  runNativeGitCommand,
+  saveActiveTabId,
+  saveOpenNativeRepoPaths,
+  tokenizeShellArgs,
+  writeNativeWorkingFile,
+} from './lib/nativeGitBridge';
+import {
   DEFAULT_SETTINGS,
   loadUserSettings,
   saveUserSettings,
@@ -67,14 +89,13 @@ import {
 import { SettingsTabId, SettingsView } from './components/SettingsView';
 import { buildCommitGraph, getHeadCommitId } from './git/graphLayout';
 import {
-  createAtlasUiRepo,
   createBlankRepo,
-  createGitdrasilCoreRepo,
   loadPersistedRepos,
   savePersistedRepos,
-} from './git/sampleRepos';
+} from './git/workspaceStorage';
 import { RepoState, TerminalEntry } from './git/types';
 import { TopToolbar } from './components/TopToolbar';
+import { WelcomeView } from './components/WelcomeView';
 import { RepoSidebar } from './components/RepoSidebar';
 import { CommitGraph } from './components/CommitGraph';
 import { ActiveDiffRequest, RightInspector } from './components/RightInspector';
@@ -110,9 +131,20 @@ function computeInitials(name: string): string {
 }
 
 export default function App() {
-  const [repos, setRepos] = useState<RepoState[]>(() => loadPersistedRepos());
-  const [activeRepoId, setActiveRepoId] = useState<string>(() => loadPersistedRepos()[0]?.id ?? '');
+  const isDesktop = useMemo(() => isTauriDesktop(), []);
   const [settings, setSettings] = useState<UserSettings>(() => loadUserSettings());
+  const [repos, setRepos] = useState<RepoState[]>(() => loadPersistedRepos());
+  const [activeRepoId, setActiveRepoId] = useState<string>(() => {
+    const persisted = loadPersistedRepos();
+    const savedActive = loadUserSettings().rememberTabs ? loadSavedActiveTabId() : null;
+    if (savedActive && persisted.some((r) => r.id === savedActive)) {
+      return savedActive;
+    }
+    return persisted[0]?.id ?? '';
+  });
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const [recentRepos, setRecentRepos] = useState<RecentLocalRepo[]>(() => loadRecentLocalRepos());
+  const [desktopHomeDir, setDesktopHomeDir] = useState<string>('');
 
   // Selection & center view modes
   const [selectedRowId, setSelectedRowId] = useState<string | null>('__WIP__');
@@ -137,6 +169,7 @@ export default function App() {
   const [terminalLogs, setTerminalLogs] = useState<Record<string, TerminalEntry[]>>({});
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [repoModalOpen, setRepoModalOpen] = useState(false);
+  const [repoModalTab, setRepoModalTab] = useState<'open' | 'clone' | 'create'>('open');
   const [settingsView, setSettingsView] = useState<{
     open: boolean;
     tab: SettingsTabId;
@@ -148,10 +181,15 @@ export default function App() {
 
   const isDark = settings.theme === 'dark';
 
-  const activeRepo = useMemo(
+  const activeRepo = useMemo<RepoState | undefined>(
     () => repos.find((r) => r.id === activeRepoId) ?? repos[0],
     [repos, activeRepoId]
   );
+
+  const openRepoModal = useCallback((tab: 'open' | 'clone' | 'create' = 'open') => {
+    setRepoModalTab(tab);
+    setRepoModalOpen(true);
+  }, []);
 
   const activeTemplate = useMemo(
     () => resolveActiveTemplate(settings.activeTemplateId, settings.customTemplates),
@@ -184,10 +222,72 @@ export default function App() {
     saveUserSettings(settings);
   }, [settings]);
 
-  // Persist repos automatically
+  // Persist sandbox repos & remembered native repo tab paths
   useEffect(() => {
-    savePersistedRepos(repos);
-  }, [repos]);
+    const sandboxOnly = repos.filter((r) => r.sourceMode !== 'native');
+    savePersistedRepos(sandboxOnly);
+    if (settings.rememberTabs) {
+      const nativePaths = repos
+        .filter((r) => r.sourceMode === 'native' && r.localPath)
+        .map((r) => r.localPath!);
+      saveOpenNativeRepoPaths(nativePaths);
+      saveActiveTabId(activeRepoId || '');
+    }
+  }, [repos, activeRepoId, settings.rememberTabs]);
+
+  // Restore saved local disk repositories automatically on Tauri Desktop startup
+  useEffect(() => {
+    if (!isDesktop) return;
+    let cancelled = false;
+    (async () => {
+      const info = await getDesktopRuntimeInfo();
+      if (cancelled) return;
+      if (info?.homeDir) {
+        setDesktopHomeDir(info.homeDir);
+      }
+      if (info && (info.gitUserName || info.gitUserEmail)) {
+        setSettings((prev) => ({
+          ...prev,
+          gitUserName: prev.gitUserName === DEFAULT_SETTINGS.gitUserName && info.gitUserName ? info.gitUserName : prev.gitUserName,
+          gitUserEmail: prev.gitUserEmail === DEFAULT_SETTINGS.gitUserEmail && info.gitUserEmail ? info.gitUserEmail : prev.gitUserEmail,
+        }));
+      }
+      if (!settings.rememberTabs) return;
+      const savedPaths = loadSavedNativeRepoPaths();
+      if (savedPaths.length === 0) return;
+
+      const hydrated: RepoState[] = [];
+      for (const p of savedPaths) {
+        try {
+          const snap = await openNativeRepoSnapshot(p);
+          hydrated.push(
+            hydrateNativeRepo(snap, null, {
+              name: info?.gitUserName,
+              email: info?.gitUserEmail,
+            })
+          );
+        } catch {
+          // skip moved/deleted repos gracefully
+        }
+      }
+      if (cancelled || hydrated.length === 0) return;
+      setRepos((prev) => {
+        const existingIds = new Set(prev.map((r) => r.id));
+        const merged = [...hydrated.filter((h) => !existingIds.has(h.id)), ...prev];
+        return merged;
+      });
+      const savedActive = loadSavedActiveTabId();
+      if (savedActive && hydrated.some((h) => h.id === savedActive)) {
+        setActiveRepoId(savedActive);
+      } else {
+        setActiveRepoId(hydrated[0].id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDesktop]);
 
   const updateSettings = useCallback((patch: Partial<UserSettings>) => {
     setSettings((prev) => {
@@ -253,12 +353,22 @@ export default function App() {
       } else if (e.ctrlKey && e.key === '`') {
         e.preventDefault();
         setTerminalOpen((v) => !v);
-      } else if (!isInput && !settingsView.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      } else if (!isInput && !settingsView.open && activeRepo && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
+        if (activeRepo.sourceMode === 'native') {
+          showToast('Use git reset or reflog for native disk repositories.', false);
+          return;
+        }
         if (e.shiftKey) {
           applyResult(redoAction(activeRepo));
         } else {
           applyResult(undoAction(activeRepo));
+        }
+      } else if (!isInput && e.altKey && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (repos[idx]) {
+          e.preventDefault();
+          handleSelectRepo(repos[idx].id);
         }
       }
     };
@@ -324,17 +434,25 @@ export default function App() {
     return activeDiff;
   }, [activeDiff, activeRepo]);
 
-  const workingChanges = useMemo(() => getWorkingChanges(activeRepo), [activeRepo]);
+  const workingChanges = useMemo(
+    () =>
+      activeRepo
+        ? getWorkingChanges(activeRepo)
+        : { unstaged: [], staged: [], hasAnyChanges: false },
+    [activeRepo]
+  );
 
   const { rows, maxLanes } = useMemo(
     () =>
-      buildCommitGraph(activeRepo, {
-        searchQuery,
-        soloBranches,
-        hiddenBranches,
-        hasWipChanges: workingChanges.hasAnyChanges,
-        laneColors: effectivePalette.graphLanes,
-      }),
+      activeRepo
+        ? buildCommitGraph(activeRepo, {
+            searchQuery,
+            soloBranches,
+            hiddenBranches,
+            hasWipChanges: workingChanges.hasAnyChanges,
+            laneColors: effectivePalette.graphLanes,
+          })
+        : { rows: [], maxLanes: 1 },
     [
       activeRepo,
       searchQuery,
@@ -347,6 +465,7 @@ export default function App() {
 
   // Ensure selection stays valid when switching repos or after committing
   const effectiveSelectedId = useMemo(() => {
+    if (!activeRepo) return null;
     if (selectedRowId === '__WIP__') {
       return '__WIP__';
     }
@@ -357,6 +476,7 @@ export default function App() {
   }, [selectedRowId, workingChanges.hasAnyChanges, activeRepo]);
 
   const wipSummaryText = useMemo(() => {
+    if (!activeRepo) return '';
     if (activeRepo.mergeState?.inProgress) {
       const rem = Object.values(activeRepo.mergeState.conflicts).filter((c) => !c.resolved).length;
       return `Merge in progress (${rem} conflict${rem === 1 ? '' : 's'} remaining)`;
@@ -365,7 +485,474 @@ export default function App() {
     if (workingChanges.staged.length > 0) parts.push(`${workingChanges.staged.length} staged`);
     if (workingChanges.unstaged.length > 0) parts.push(`${workingChanges.unstaged.length} unstaged`);
     return parts.length > 0 ? `Working directory · ${parts.join(', ')}` : 'Working directory clean';
-  }, [activeRepo.mergeState, workingChanges]);
+  }, [activeRepo, workingChanges]);
+
+  const appendTerminalLog = useCallback(
+    (repoId: string, command: string, output: string, isError = false) => {
+      const entry: TerminalEntry = {
+        id: `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        command,
+        output,
+        isError,
+        timestamp: Date.now(),
+      };
+      setTerminalLogs((prev) => ({
+        ...prev,
+        [repoId]: [...(prev[repoId] ?? []), entry],
+      }));
+    },
+    []
+  );
+
+  const runNativeGit = useCallback(
+    async (
+      args: string[],
+      successFallback: string,
+      targetRepo: RepoState | undefined = activeRepo,
+      silent = false
+    ): Promise<boolean> => {
+      if (!targetRepo || targetRepo.sourceMode !== 'native' || !targetRepo.localPath) return false;
+      setNativeBusy(true);
+      try {
+        const res = await runNativeGitCommand(targetRepo.localPath, args, true);
+        const combinedOut = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join('\n');
+        appendTerminalLog(
+          targetRepo.id,
+          `git ${args.join(' ')}`,
+          combinedOut || (res.ok ? successFallback : `Exited with code ${res.exitCode}`),
+          !res.ok
+        );
+        if (res.snapshot) {
+          const next = hydrateNativeRepo(res.snapshot, targetRepo, {
+            name: settings.gitUserName,
+            email: settings.gitUserEmail,
+          });
+          setRepos((prev) => prev.map((r) => (r.id === next.id ? next : r)));
+        }
+        if (!silent) {
+          if (res.ok) {
+            showToast(successFallback, true);
+          } else {
+            const firstErr = res.stderr.trim().split('\n')[0] || res.stdout.trim().split('\n')[0] || `git ${args[0]} failed`;
+            showToast(firstErr, false);
+          }
+        }
+        return res.ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to run git ${args[0]}`;
+        appendTerminalLog(targetRepo.id, `git ${args.join(' ')}`, msg, true);
+        if (!silent) showToast(msg, false);
+        return false;
+      } finally {
+        setNativeBusy(false);
+      }
+    },
+    [activeRepo, appendTerminalLog, settings.gitUserEmail, settings.gitUserName, showToast]
+  );
+
+  const refreshRepoById = useCallback(
+    async (id: string, silent = false) => {
+      const target = repos.find((r) => r.id === id);
+      if (!target) return;
+      if (target.sourceMode === 'native' && target.localPath) {
+        setNativeBusy(true);
+        try {
+          const snap = await openNativeRepoSnapshot(target.localPath);
+          const next = hydrateNativeRepo(snap, target, {
+            name: settings.gitUserName,
+            email: settings.gitUserEmail,
+          });
+          setRepos((prev) => prev.map((r) => (r.id === next.id ? next : r)));
+          if (!silent) showToast(`Reloaded '${next.name}' from disk`);
+        } catch (err) {
+          if (!silent) {
+            showToast(err instanceof Error ? err.message : 'Unable to reload repository.', false);
+          }
+        } finally {
+          setNativeBusy(false);
+        }
+      } else {
+        const res = fetchRemote(target);
+        setRepos((prev) => prev.map((r) => (r.id === res.repo.id ? res.repo : r)));
+        if (!silent && res.message) showToast(res.message, res.ok);
+      }
+    },
+    [repos, settings.gitUserEmail, settings.gitUserName, showToast]
+  );
+
+  // Auto-refresh active native repository when window regains focus (external editor/terminal edits)
+  useEffect(() => {
+    if (!isDesktop || !activeRepo || activeRepo.sourceMode !== 'native' || !activeRepo.localPath) return;
+    const onFocus = () => {
+      refreshRepoById(activeRepo.id, true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isDesktop, activeRepo, refreshRepoById]);
+
+  const upsertAndSelectNativeRepo = useCallback(
+    (nextRepo: RepoState, toastMsg: string) => {
+      if (nextRepo.sourceMode === 'native' && nextRepo.localPath) {
+        setRecentRepos(recordRecentLocalRepo(nextRepo.name, nextRepo.localPath));
+      }
+      setRepos((prev) => {
+        const exists = prev.some((r) => r.id === nextRepo.id);
+        return exists ? prev.map((r) => (r.id === nextRepo.id ? nextRepo : r)) : [nextRepo, ...prev];
+      });
+      setActiveRepoId(nextRepo.id);
+      setSelectedRowId('__WIP__');
+      setSelectedPrId(null);
+      setSelectedStashId(null);
+      setActiveDiff(null);
+      setSnapshotTarget(null);
+      setFileHistoryState(null);
+      setConflictViewPath(null);
+      setSettingsView((prev) => (prev.open ? { ...prev, open: false } : prev));
+      showToast(toastMsg);
+    },
+    [showToast]
+  );
+
+  const handleOpenNativePath = useCallback(
+    async (localPath: string) => {
+      const snap = await openNativeRepoSnapshot(localPath);
+      const existing = repos.find((r) => r.localPath === snap.path);
+      const hydrated = hydrateNativeRepo(snap, existing, {
+        name: settings.gitUserName,
+        email: settings.gitUserEmail,
+      });
+      upsertAndSelectNativeRepo(hydrated, `Opened local repository '${hydrated.name}'`);
+    },
+    [repos, settings.gitUserEmail, settings.gitUserName, upsertAndSelectNativeRepo]
+  );
+
+  const handleCloneNativeRepo = useCallback(
+    async (
+      remoteUrl: string,
+      destDir: string,
+      options?: { shallow?: boolean; sparse?: boolean }
+    ) => {
+      const snap = await cloneNativeRepoSnapshot(remoteUrl, destDir, options);
+      const hydrated = hydrateNativeRepo(snap, null, {
+        name: settings.gitUserName,
+        email: settings.gitUserEmail,
+      });
+      upsertAndSelectNativeRepo(hydrated, `Cloned '${hydrated.name}' to ${hydrated.localPath}`);
+    },
+    [settings.gitUserEmail, settings.gitUserName, upsertAndSelectNativeRepo]
+  );
+
+  const handleInitNativeRepo = useCallback(
+    async (destDir: string, defaultBranch?: string) => {
+      const snap = await initNativeRepoSnapshot(destDir, defaultBranch);
+      const hydrated = hydrateNativeRepo(snap, null, {
+        name: settings.gitUserName,
+        email: settings.gitUserEmail,
+      });
+      upsertAndSelectNativeRepo(hydrated, `Initialized local Git repository at ${hydrated.localPath}`);
+    },
+    [settings.gitUserEmail, settings.gitUserName, upsertAndSelectNativeRepo]
+  );
+
+  // Unified Git action dispatchers (Native Desktop Git vs Web Sandbox Engine)
+  const isNativeActive = Boolean(activeRepo && activeRepo.sourceMode === 'native' && activeRepo.localPath);
+  const isUnbornNativeRepo = Boolean(
+    isNativeActive &&
+      activeRepo &&
+      Object.values(activeRepo.commits).every((c) => c.shortId === 'unborn')
+  );
+
+  const doFetch = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) {
+      const args = settings.pruneOnFetch ? ['fetch', '--all', '--prune'] : ['fetch', '--all'];
+      void runNativeGit(args, 'Fetched all remotes');
+    } else {
+      applyResult(fetchRemote(activeRepo));
+    }
+  }, [isNativeActive, settings.pruneOnFetch, runNativeGit, applyResult, activeRepo]);
+
+  const doPull = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) {
+      const args =
+        settings.pullStrategy === 'rebase'
+          ? ['pull', '--rebase']
+          : settings.pullStrategy === 'ff-only'
+            ? ['pull', '--ff-only']
+            : ['pull'];
+      void runNativeGit(args, 'Pulled latest changes from upstream');
+    } else {
+      applyResult(pullBranch(activeRepo));
+    }
+  }, [isNativeActive, settings.pullStrategy, runNativeGit, applyResult, activeRepo]);
+
+  const doPush = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) {
+      const br = activeRepo.head.type === 'branch' ? activeRepo.head.ref : null;
+      const hasUpstream = br ? Boolean(activeRepo.branches[br]?.upstream) : true;
+      const args = br && !hasUpstream ? ['push', '-u', 'origin', br] : ['push'];
+      void runNativeGit(args, br ? `Pushed '${br}' to remote` : 'Pushed to remote');
+    } else {
+      applyResult(pushBranch(activeRepo));
+    }
+  }, [isNativeActive, activeRepo, runNativeGit, applyResult]);
+
+  const doStageFile = useCallback(
+    (p: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['add', '--', p], `Staged ${p}`);
+      else applyResult(stageFile(activeRepo, p));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doUnstageFile = useCallback(
+    (p: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) {
+        const args = isUnbornNativeRepo ? ['rm', '--cached', '--', p] : ['reset', 'HEAD', '--', p];
+        void runNativeGit(args, `Unstaged ${p}`);
+      } else {
+        applyResult(unstageFile(activeRepo, p));
+      }
+    },
+    [isNativeActive, isUnbornNativeRepo, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doStageAll = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) void runNativeGit(['add', '-A'], 'Staged all working changes');
+    else applyResult(stageAll(activeRepo));
+  }, [isNativeActive, runNativeGit, applyResult, activeRepo]);
+
+  const doUnstageAll = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) {
+      const args = isUnbornNativeRepo ? ['rm', '--cached', '-r', '.'] : ['reset', 'HEAD'];
+      void runNativeGit(args, 'Unstaged all files');
+    } else {
+      applyResult(unstageAll(activeRepo));
+    }
+  }, [isNativeActive, isUnbornNativeRepo, runNativeGit, applyResult, activeRepo]);
+
+  const doWriteWorkingFile = useCallback(
+    async (p: string, content: string, isCreate = false) => {
+      if (!activeRepo) return;
+      if (isNativeActive && activeRepo.localPath) {
+        setNativeBusy(true);
+        try {
+          const snap = await writeNativeWorkingFile(activeRepo.localPath, p, content);
+          const next = hydrateNativeRepo(snap, activeRepo, {
+            name: settings.gitUserName,
+            email: settings.gitUserEmail,
+          });
+          updateActiveRepo(next);
+          showToast(isCreate ? `Created ${p} on disk` : `Saved ${p} to disk`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : `Unable to write ${p}`, false);
+        } finally {
+          setNativeBusy(false);
+        }
+      } else {
+        applyResult(isCreate ? createWorkingFile(activeRepo, p, content) : editWorkingFile(activeRepo, p, content));
+      }
+    },
+    [isNativeActive, activeRepo, settings.gitUserEmail, settings.gitUserName, updateActiveRepo, showToast, applyResult]
+  );
+
+  const doDeleteWorkingFile = useCallback(
+    async (p: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive && activeRepo.localPath) {
+        setNativeBusy(true);
+        try {
+          const snap = await deleteNativeWorkingFile(activeRepo.localPath, p);
+          const next = hydrateNativeRepo(snap, activeRepo, {
+            name: settings.gitUserName,
+            email: settings.gitUserEmail,
+          });
+          updateActiveRepo(next);
+          showToast(`Deleted ${p} from disk`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : `Unable to delete ${p}`, false);
+        } finally {
+          setNativeBusy(false);
+        }
+      } else {
+        applyResult(deleteWorkingFile(activeRepo, p));
+      }
+    },
+    [isNativeActive, activeRepo, settings.gitUserEmail, settings.gitUserName, updateActiveRepo, showToast, applyResult]
+  );
+
+  const doDiscardFile = useCallback(
+    (p: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) {
+        const isTracked = Object.prototype.hasOwnProperty.call(activeRepo.stagingIndex, p);
+        if (isTracked) {
+          void runNativeGit(['checkout', '--', p], `Discarded changes in ${p}`);
+        } else {
+          void doDeleteWorkingFile(p);
+        }
+      } else {
+        applyResult(discardFile(activeRepo, p));
+      }
+    },
+    [isNativeActive, runNativeGit, doDeleteWorkingFile, applyResult, activeRepo]
+  );
+
+  const doCommit = useCallback(
+    (summary: string, body: string, amend: boolean, autoStage: boolean): boolean => {
+      if (!activeRepo) return false;
+      if (isNativeActive) {
+        if (!summary.trim()) {
+          showToast('Commit summary cannot be empty.', false);
+          return false;
+        }
+        const msg = body.trim() ? `${summary.trim()}\n\n${body.trim()}` : summary.trim();
+        const commitArgs = ['commit'];
+        if (amend) commitArgs.push('--amend');
+        if (settings.gpgSignCommits) commitArgs.push('-S');
+        commitArgs.push('-m', msg);
+        void (async () => {
+          if (autoStage) {
+            const stagedOk = await runNativeGit(['add', '-A'], 'Staged all changes', activeRepo, true);
+            if (!stagedOk) return;
+          }
+          const committed = await runNativeGit(
+            commitArgs,
+            amend ? 'Amended HEAD commit' : `Committed: ${summary.trim()}`
+          );
+          if (committed) {
+            setActiveDiff(null);
+          }
+        })();
+        return true;
+      }
+      const ok = applyResult(createCommit(activeRepo, summary, body, { amend, autoStage }));
+      if (ok) {
+        setActiveDiff(null);
+      }
+      return ok;
+    },
+    [isNativeActive, settings.gpgSignCommits, runNativeGit, showToast, applyResult, activeRepo]
+  );
+
+  const doCheckoutBranch = useCallback(
+    (name: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['checkout', name], `Checked out '${name}'`);
+      else applyResult(checkoutBranch(activeRepo, name));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doCheckoutCommit = useCallback(
+    (sha: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['checkout', sha], `Checked out ${sha.slice(0, 7)}`);
+      else applyResult(checkoutCommit(activeRepo, sha));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doMergeBranch = useCallback(
+    (src: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['merge', src], `Merged '${src}'`);
+      else applyResult(mergeBranch(activeRepo, src));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doAbortMerge = useCallback(() => {
+    if (!activeRepo) return;
+    if (isNativeActive) {
+      void runNativeGit(['merge', '--abort'], 'Aborted merge');
+    } else {
+      applyResult(abortMerge(activeRepo));
+    }
+    setConflictViewPath(null);
+  }, [isNativeActive, runNativeGit, applyResult, activeRepo]);
+
+  const doRebaseBranch = useCallback(
+    (onto: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['rebase', onto], `Rebased onto '${onto}'`);
+      else applyResult(rebaseOnto(activeRepo, onto));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doDeleteBranch = useCallback(
+    (name: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['branch', '-d', name], `Deleted branch '${name}'`);
+      else applyResult(deleteBranch(activeRepo, name));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doCherryPick = useCallback(
+    (sha: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['cherry-pick', sha], `Cherry-picked ${sha.slice(0, 7)}`);
+      else applyResult(cherryPickCommit(activeRepo, sha));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doRevertCommit = useCallback(
+    (sha: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['revert', '--no-edit', sha], `Reverted ${sha.slice(0, 7)}`);
+      else applyResult(revertCommit(activeRepo, sha));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doResetToCommit = useCallback(
+    (sha: string, mode: 'soft' | 'mixed' | 'hard') => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['reset', `--${mode}`, sha], `Reset (${mode}) to ${sha.slice(0, 7)}`);
+      else applyResult(resetBranch(activeRepo, sha, mode));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doDeleteTag = useCallback(
+    (name: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['tag', '-d', name], `Deleted tag '${name}'`);
+      else applyResult(deleteTag(activeRepo, name));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doApplyStash = useCallback(
+    (id: string, pop: boolean) => {
+      if (!activeRepo) return;
+      if (isNativeActive) {
+        const sub = pop ? 'pop' : 'apply';
+        void runNativeGit(['stash', sub, id], `${pop ? 'Popped' : 'Applied'} ${id}`);
+      } else {
+        applyResult(applyStash(activeRepo, id, pop));
+      }
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
+
+  const doDropStash = useCallback(
+    (id: string) => {
+      if (!activeRepo) return;
+      if (isNativeActive) void runNativeGit(['stash', 'drop', id], `Dropped ${id}`);
+      else applyResult(dropStash(activeRepo, id));
+    },
+    [isNativeActive, runNativeGit, applyResult, activeRepo]
+  );
 
   // Handlers
   const handleSelectRepo = (id: string) => {
@@ -384,11 +971,26 @@ export default function App() {
   };
 
   const handleCloseRepo = (id: string) => {
-    if (repos.length <= 1) return;
     const next = repos.filter((r) => r.id !== id);
     setRepos(next);
-    if (activeRepoId === id) {
+    if (next.length === 0) {
+      setActiveRepoId('');
+      setActiveDiff(null);
+      setSnapshotTarget(null);
+      setFileHistoryState(null);
+      setConflictViewPath(null);
+      setTerminalOpen(false);
+    } else if (activeRepoId === id) {
       handleSelectRepo(next[0].id);
+    }
+  };
+
+  const handleCloseOtherRepos = (keepId: string) => {
+    const keep = repos.find((r) => r.id === keepId);
+    if (!keep) return;
+    setRepos([keep]);
+    if (activeRepoId !== keepId) {
+      handleSelectRepo(keepId);
     }
   };
 
@@ -400,6 +1002,54 @@ export default function App() {
     setSnapshotTarget(null);
     setFileHistoryState(null);
     setConflictViewPath(null);
+
+    // Lazily hydrate real commit file contents when inspecting a historical commit on disk
+    if (
+      activeRepo &&
+      id !== '__WIP__' &&
+      activeRepo.sourceMode === 'native' &&
+      activeRepo.localPath &&
+      activeRepo.commits[id]
+    ) {
+      const repoPath = activeRepo.localPath;
+      const repoId = activeRepo.id;
+      void getNativeCommitChanges(repoPath, id)
+        .then((changes) => {
+          if (changes.length === 0) return;
+          setRepos((prev) =>
+            prev.map((r) => {
+              if (r.id !== repoId || !r.commits[id]) return r;
+              const targetCommit = r.commits[id];
+              const parentId = targetCommit.parents[0];
+              const updatedCommits = { ...r.commits };
+              const nextFiles = { ...targetCommit.files };
+              const parentFiles = parentId && updatedCommits[parentId]
+                ? { ...updatedCommits[parentId].files }
+                : null;
+              for (const ch of changes) {
+                if (ch.status === 'deleted') {
+                  delete nextFiles[ch.path];
+                } else {
+                  nextFiles[ch.path] = ch.newContent;
+                }
+                if (parentFiles) {
+                  if (ch.status === 'added') {
+                    delete parentFiles[ch.path];
+                  } else {
+                    parentFiles[ch.path] = ch.oldContent;
+                  }
+                }
+              }
+              updatedCommits[id] = { ...targetCommit, files: nextFiles };
+              if (parentId && parentFiles && updatedCommits[parentId]) {
+                updatedCommits[parentId] = { ...updatedCommits[parentId], files: parentFiles };
+              }
+              return { ...r, commits: updatedCommits };
+            })
+          );
+        })
+        .catch(() => {});
+    }
   };
 
   const openSnapshot = useCallback((target: SnapshotRefTarget) => {
@@ -434,34 +1084,65 @@ export default function App() {
   };
 
   const handleTerminalCommand = (cmd: string) => {
+    if (!activeRepo) return;
+    if (isNativeActive && activeRepo.localPath) {
+      const tokens = tokenizeShellArgs(cmd.trim());
+      if (tokens.length === 0) return;
+      const gitArgs = tokens[0].toLowerCase() === 'git' ? tokens.slice(1) : tokens;
+      if (gitArgs.length === 0) {
+        appendTerminalLog(activeRepo.id, cmd, 'Specify a git subcommand (e.g. git status, git log -5).', true);
+        return;
+      }
+      void runNativeGit(gitArgs, `Ran git ${gitArgs[0]}`, activeRepo, true);
+      return;
+    }
+
     const res = runGitCommand(activeRepo, cmd);
     applyResult(res, true);
-    const entry: TerminalEntry = {
-      id: `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      command: cmd,
-      output: res.message,
-      isError: !res.ok,
-      timestamp: Date.now(),
-    };
-    setTerminalLogs((prev) => ({
-      ...prev,
-      [activeRepo.id]: [...(prev[activeRepo.id] ?? []), entry],
-    }));
+    appendTerminalLog(activeRepo.id, cmd, res.message, !res.ok);
   };
 
   const handlePromptConfirm = (value: string) => {
-    if (!promptConfig) return;
+    if (!promptConfig || !activeRepo) return;
     if (promptConfig.kind === 'branch') {
-      applyResult(createBranch(activeRepo, value, promptConfig.commitId, true));
+      if (isNativeActive) {
+        const args = promptConfig.commitId
+          ? ['checkout', '-b', value, promptConfig.commitId]
+          : ['checkout', '-b', value];
+        void runNativeGit(args, `Created and checked out '${value}'`);
+      } else {
+        applyResult(createBranch(activeRepo, value, promptConfig.commitId, true));
+      }
     } else if (promptConfig.kind === 'tag') {
       const targetId = promptConfig.commitId ?? getHeadCommitId(activeRepo);
-      if (targetId) applyResult(createTag(activeRepo, value, targetId));
+      if (targetId) {
+        if (isNativeActive) void runNativeGit(['tag', value, targetId], `Created tag '${value}'`);
+        else applyResult(createTag(activeRepo, value, targetId));
+      }
     } else if (promptConfig.kind === 'stash') {
-      applyResult(stashChanges(activeRepo, value));
+      if (isNativeActive) {
+        const args = value.trim() ? ['stash', 'push', '-u', '-m', value.trim()] : ['stash', 'push', '-u'];
+        void runNativeGit(args, 'Stashed working changes');
+      } else {
+        applyResult(stashChanges(activeRepo, value));
+      }
     } else if (promptConfig.kind === 'rename-branch' && promptConfig.branchName) {
-      applyResult(renameBranch(activeRepo, promptConfig.branchName, value));
+      if (isNativeActive) {
+        void runNativeGit(['branch', '-m', promptConfig.branchName, value], `Renamed '${promptConfig.branchName}' to '${value}'`);
+      } else {
+        applyResult(renameBranch(activeRepo, promptConfig.branchName, value));
+      }
     } else if (promptConfig.kind === 'edit-commit' && promptConfig.commitId) {
-      applyResult(editCommitMessage(activeRepo, promptConfig.commitId, value));
+      if (isNativeActive) {
+        const headId = getHeadCommitId(activeRepo);
+        if (promptConfig.commitId === headId) {
+          void runNativeGit(['commit', '--amend', '-m', value], 'Updated HEAD commit message');
+        } else {
+          showToast('Editing older commits in native mode requires Interactive Rebase.', false);
+        }
+      } else {
+        applyResult(editCommitMessage(activeRepo, promptConfig.commitId, value));
+      }
     }
   };
 
@@ -511,6 +1192,7 @@ export default function App() {
   };
 
   const openEditCommitPrompt = (commitId: string) => {
+    if (!activeRepo) return;
     const c = activeRepo.commits[commitId];
     if (!c) return;
     setPromptConfig({
@@ -526,68 +1208,13 @@ export default function App() {
 
   // Command Palette actions
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
-    const activeBranch = activeRepo.head.type === 'branch' ? activeRepo.head.ref : null;
+    const activeBranch = activeRepo?.head.type === 'branch' ? activeRepo.head.ref : null;
     const base: PaletteCommand[] = [
       {
-        id: 'cmd-fetch',
-        label: 'Fetch from origin',
-        group: 'Remote',
-        action: () => applyResult(fetchRemote(activeRepo)),
-      },
-      {
-        id: 'cmd-pull',
-        label: 'Pull upstream branch',
-        group: 'Remote',
-        action: () => applyResult(pullBranch(activeRepo)),
-      },
-      {
-        id: 'cmd-push',
-        label: 'Push current branch to origin',
-        group: 'Remote',
-        action: () => applyResult(pushBranch(activeRepo)),
-      },
-      {
-        id: 'cmd-new-branch',
-        label: 'Create new branch...',
-        group: 'Branch',
-        action: () => openBranchPrompt(),
-      },
-      {
-        id: 'cmd-stage-all',
-        label: 'Stage all uncommitted files',
-        group: 'Staging',
-        action: () => applyResult(stageAll(activeRepo)),
-      },
-      {
-        id: 'cmd-unstage-all',
-        label: 'Unstage all files',
-        group: 'Staging',
-        action: () => applyResult(unstageAll(activeRepo)),
-      },
-      {
-        id: 'cmd-stash',
-        label: 'Stash uncommitted changes...',
-        group: 'Stash',
-        action: () => openStashPrompt(),
-      },
-      {
-        id: 'cmd-undo',
-        label: 'Undo last Git operation',
-        detail: activeRepo.undoStack[activeRepo.undoStack.length - 1]?.label,
-        group: 'History',
-        action: () => applyResult(undoAction(activeRepo)),
-      },
-      {
-        id: 'cmd-redo',
-        label: 'Redo Git operation',
-        group: 'History',
-        action: () => applyResult(redoAction(activeRepo)),
-      },
-      {
-        id: 'cmd-terminal',
-        label: terminalOpen ? 'Hide Git Terminal' : 'Open Git Terminal',
-        group: 'View',
-        action: () => setTerminalOpen((v) => !v),
+        id: 'cmd-repo-modal',
+        label: 'Open, Clone, or Create Repository...',
+        group: 'Workspace',
+        action: () => openRepoModal('open'),
       },
       {
         id: 'cmd-theme',
@@ -625,13 +1252,146 @@ export default function App() {
         group: 'Preferences',
         action: () => openSettings('desktop'),
       },
-      {
-        id: 'cmd-repo-modal',
-        label: 'New or Import Local Repository...',
-        group: 'Workspace',
-        action: () => setRepoModalOpen(true),
-      },
     ];
+
+    if (activeRepo) {
+      base.unshift(
+        ...(isNativeActive
+          ? [
+              {
+                id: 'cmd-reload-disk',
+                label: 'Reload local repository from disk',
+                detail: activeRepo.localPath,
+                group: 'Workspace',
+                action: () => void refreshRepoById(activeRepo.id, false),
+              },
+            ]
+          : []),
+        {
+          id: 'cmd-fetch',
+          label: 'Fetch from origin',
+          group: 'Remote',
+          action: doFetch,
+        },
+        {
+          id: 'cmd-pull',
+          label: 'Pull upstream branch',
+          group: 'Remote',
+          action: doPull,
+        },
+        {
+          id: 'cmd-push',
+          label: 'Push current branch to origin',
+          group: 'Remote',
+          action: doPush,
+        },
+        {
+          id: 'cmd-new-branch',
+          label: 'Create new branch...',
+          group: 'Branch',
+          action: () => openBranchPrompt(),
+        },
+        {
+          id: 'cmd-stage-all',
+          label: 'Stage all uncommitted files',
+          group: 'Staging',
+          action: doStageAll,
+        },
+        {
+          id: 'cmd-unstage-all',
+          label: 'Unstage all files',
+          group: 'Staging',
+          action: doUnstageAll,
+        },
+        {
+          id: 'cmd-stash',
+          label: 'Stash uncommitted changes...',
+          group: 'Stash',
+          action: () => openStashPrompt(),
+        },
+        ...(!isNativeActive
+          ? [
+              {
+                id: 'cmd-undo',
+                label: 'Undo last Git operation',
+                detail: activeRepo.undoStack[activeRepo.undoStack.length - 1]?.label,
+                group: 'History',
+                action: () => applyResult(undoAction(activeRepo)),
+              },
+              {
+                id: 'cmd-redo',
+                label: 'Redo Git operation',
+                group: 'History',
+                action: () => applyResult(redoAction(activeRepo)),
+              },
+            ]
+          : []),
+        {
+          id: 'cmd-terminal',
+          label: terminalOpen ? 'Hide Git Terminal' : 'Open Git Terminal',
+          group: 'View',
+          action: () => setTerminalOpen((v) => !v),
+        }
+      );
+
+      for (const r of repos) {
+        if (r.id !== activeRepo.id) {
+          base.push({
+            id: `switch-repo-${r.id}`,
+            label: `Switch Tab: ${r.name}`,
+            detail: r.sourceMode === 'native' ? 'Local Disk' : 'Sandbox',
+            group: 'Open Tabs',
+            action: () => handleSelectRepo(r.id),
+          });
+        }
+      }
+
+      for (const br of Object.keys(activeRepo.branches)) {
+        if (br !== activeBranch) {
+          base.push({
+            id: `co-${br}`,
+            label: `Checkout ${br}`,
+            group: 'Checkout Branch',
+            action: () => doCheckoutBranch(br),
+          });
+          if (activeBranch) {
+            base.push({
+              id: `mg-${br}`,
+              label: `Merge ${br} into ${activeBranch}`,
+              group: 'Merge Branch',
+              action: () => doMergeBranch(br),
+            });
+          }
+        }
+      }
+
+      for (const br of Object.keys(activeRepo.branches)) {
+        base.push({
+          id: `snap-br-${br}`,
+          label: `Preview System Snapshot: ${br}`,
+          group: 'System Snapshot Preview',
+          action: () => openSnapshot({ kind: 'branch', name: br }),
+        });
+      }
+
+      for (const tg of Object.keys(activeRepo.tags)) {
+        base.push({
+          id: `snap-tag-${tg}`,
+          label: `Preview System Snapshot: tag ${tg}`,
+          group: 'System Snapshot Preview',
+          action: () => openSnapshot({ kind: 'tag', name: tg }),
+        });
+      }
+
+      for (const fp of getAllRepoFilePaths(activeRepo).slice(0, 12)) {
+        base.push({
+          id: `fh-${fp}`,
+          label: `File History: ${fp}`,
+          group: 'Single File History',
+          action: () => openFileHistory(fp),
+        });
+      }
+    }
 
     for (const tpl of [...BUILT_IN_TEMPLATES, ...settings.customTemplates]) {
       base.push({
@@ -650,62 +1410,27 @@ export default function App() {
       });
     }
 
-    for (const br of Object.keys(activeRepo.branches)) {
-      if (br !== activeBranch) {
-        base.push({
-          id: `co-${br}`,
-          label: `Checkout ${br}`,
-          group: 'Checkout Branch',
-          action: () => applyResult(checkoutBranch(activeRepo, br)),
-        });
-        if (activeBranch) {
-          base.push({
-            id: `mg-${br}`,
-            label: `Merge ${br} into ${activeBranch}`,
-            group: 'Merge Branch',
-            action: () => applyResult(mergeBranch(activeRepo, br)),
-          });
-        }
-      }
-    }
-
-    for (const br of Object.keys(activeRepo.branches)) {
-      base.push({
-        id: `snap-br-${br}`,
-        label: `Preview System Snapshot: ${br}`,
-        group: 'System Snapshot Preview',
-        action: () => openSnapshot({ kind: 'branch', name: br }),
-      });
-    }
-
-    for (const tg of Object.keys(activeRepo.tags)) {
-      base.push({
-        id: `snap-tag-${tg}`,
-        label: `Preview System Snapshot: tag ${tg}`,
-        group: 'System Snapshot Preview',
-        action: () => openSnapshot({ kind: 'tag', name: tg }),
-      });
-    }
-
-    for (const fp of getAllRepoFilePaths(activeRepo).slice(0, 12)) {
-      base.push({
-        id: `fh-${fp}`,
-        label: `File History: ${fp}`,
-        group: 'Single File History',
-        action: () => openFileHistory(fp),
-      });
-    }
-
     return base;
   }, [
     activeRepo,
+    repos,
+    isNativeActive,
     activeTemplate.id,
     applyResult,
+    doFetch,
+    doPull,
+    doPush,
+    doStageAll,
+    doUnstageAll,
+    doCheckoutBranch,
+    doMergeBranch,
+    refreshRepoById,
     isDark,
     terminalOpen,
     settings.customTemplates,
     showToast,
     updateSettings,
+    openRepoModal,
     openSettings,
     openSnapshot,
     openFileHistory,
@@ -713,13 +1438,18 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      {/* Top Tabs + GitKraken Action Bar */}
+      {/* Top Multi-Repo Tab Bar + Git Action Bar */}
       <TopToolbar
         repos={repos}
         activeRepo={activeRepo}
         onSelectRepo={handleSelectRepo}
         onCloseRepo={handleCloseRepo}
-        onOpenRepoModal={() => setRepoModalOpen(true)}
+        onCloseOtherRepos={handleCloseOtherRepos}
+        onRefreshRepo={(id) => void refreshRepoById(id, false)}
+        onCopyRepoPath={(r) =>
+          handleCopyText(r.localPath || r.remoteUrl, r.localPath ? 'local path' : 'remote URL')
+        }
+        onOpenRepoModal={() => openRepoModal('open')}
         onOpenIntegrations={() => openSettings('integrations', 'github')}
         settingsOpen={settingsView.open}
         onOpenSettings={() =>
@@ -727,16 +1457,16 @@ export default function App() {
             prev.open ? { ...prev, open: false } : { open: true, tab: 'general' }
           )
         }
-        onUndo={() => applyResult(undoAction(activeRepo))}
-        onRedo={() => applyResult(redoAction(activeRepo))}
-        onFetch={() => applyResult(fetchRemote(activeRepo))}
-        onPull={() => applyResult(pullBranch(activeRepo))}
-        onPush={() => applyResult(pushBranch(activeRepo))}
+        onUndo={() => activeRepo && applyResult(undoAction(activeRepo))}
+        onRedo={() => activeRepo && applyResult(redoAction(activeRepo))}
+        onFetch={doFetch}
+        onPull={doPull}
+        onPush={doPush}
         onNewBranch={() => openBranchPrompt()}
         onStash={openStashPrompt}
         onPopStash={() => {
-          if (activeRepo.stashes[0]) {
-            applyResult(applyStash(activeRepo, activeRepo.stashes[0].id, true));
+          if (activeRepo?.stashes[0]) {
+            doApplyStash(activeRepo.stashes[0].id, true);
           }
         }}
         onOpenPalette={() => setPaletteOpen(true)}
@@ -748,7 +1478,9 @@ export default function App() {
         onSearchChange={setSearchQuery}
         hasWipChanges={workingChanges.hasAnyChanges}
         snapshotOpen={Boolean(snapshotTarget)}
+        nativeBusy={nativeBusy}
         onToggleSnapshot={() => {
+          if (!activeRepo) return;
           if (snapshotTarget) {
             setSnapshotTarget(null);
           } else if (activeRepo.head.type === 'branch') {
@@ -759,14 +1491,14 @@ export default function App() {
         }}
       />
 
-      {/* Full-Viewport Preferences View OR Main 3-Pane Git Workbench */}
+      {/* Full-Viewport Preferences View OR Welcome New Tab OR Main 3-Pane Git Workbench */}
       {settingsView.open ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <SettingsView
             key={`${settingsView.tab}-${settingsView.integrationSubTab ?? ''}`}
             initialTab={settingsView.tab}
             initialIntegrationSubTab={settingsView.integrationSubTab}
-            activeRepoName={activeRepo.name}
+            activeRepoName={activeRepo?.name ?? 'No repository open'}
             settings={settings}
             onUpdateSettings={updateSettings}
             onResetSettings={() => {
@@ -781,6 +1513,15 @@ export default function App() {
             onExit={() => setSettingsView((prev) => ({ ...prev, open: false }))}
           />
         </div>
+      ) : !activeRepo ? (
+        <WelcomeView
+          isDesktop={isDesktop}
+          recentRepos={recentRepos}
+          onOpenModal={(tab) => openRepoModal(tab)}
+          onOpenRecentPath={handleOpenNativePath}
+          onRemoveRecentPath={(p) => setRecentRepos(removeRecentLocalRepo(p))}
+          onOpenIntegrations={(prov) => openSettings('integrations', prov)}
+        />
       ) : (
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Left Sidebar */}
@@ -790,19 +1531,19 @@ export default function App() {
             hiddenBranches={hiddenBranches}
             selectedPrId={selectedPrId}
             selectedStashId={selectedStashId}
-            onCheckoutBranch={(name) => applyResult(checkoutBranch(activeRepo, name))}
-            onCheckoutCommit={(sha) => applyResult(checkoutCommit(activeRepo, sha))}
+            onCheckoutBranch={doCheckoutBranch}
+            onCheckoutCommit={doCheckoutCommit}
             onCreateBranch={(fromCommitId) => openBranchPrompt(fromCommitId)}
             onCreateTagAt={(sha) => openTagPrompt(sha)}
             onRenameBranch={(oldName) => openRenameBranchPrompt(oldName)}
-            onMergeBranch={(src) => applyResult(mergeBranch(activeRepo, src))}
-            onRebaseBranch={(onto) => applyResult(rebaseOnto(activeRepo, onto))}
-            onDeleteBranch={(name) => applyResult(deleteBranch(activeRepo, name))}
-            onResetToCommit={(sha, mode) => applyResult(resetBranch(activeRepo, sha, mode))}
+            onMergeBranch={doMergeBranch}
+            onRebaseBranch={doRebaseBranch}
+            onDeleteBranch={doDeleteBranch}
+            onResetToCommit={doResetToCommit}
             onEditCommitMessage={(sha) => openEditCommitPrompt(sha)}
-            onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
-            onPull={() => applyResult(pullBranch(activeRepo))}
-            onPush={() => applyResult(pushBranch(activeRepo))}
+            onRevertCommit={doRevertCommit}
+            onPull={doPull}
+            onPush={doPush}
             onToggleSoloBranch={(refName) => {
               setSoloBranches((prev) => {
                 const next = new Set(prev);
@@ -825,7 +1566,7 @@ export default function App() {
             }}
             onSelectCommit={(sha) => handleSelectRow(sha)}
             onBrowseSnapshot={openSnapshot}
-            onDeleteTag={(name) => applyResult(deleteTag(activeRepo, name))}
+            onDeleteTag={doDeleteTag}
             onSelectStash={(id) => {
               setSelectedStashId(id);
               setSelectedPrId(null);
@@ -835,12 +1576,12 @@ export default function App() {
               setConflictViewPath(null);
             }}
             onPopStash={(id) => {
-              applyResult(applyStash(activeRepo, id, true));
+              doApplyStash(id, true);
               setSelectedStashId(null);
             }}
-            onApplyStash={(id) => applyResult(applyStash(activeRepo, id, false))}
+            onApplyStash={(id) => doApplyStash(id, false)}
             onDropStash={(id) => {
-              applyResult(dropStash(activeRepo, id));
+              doDropStash(id);
               setSelectedStashId(null);
             }}
             onSelectPr={(prId) => {
@@ -852,7 +1593,7 @@ export default function App() {
               setConflictViewPath(null);
             }}
             onCopyText={handleCopyText}
-            onFetch={() => applyResult(fetchRemote(activeRepo))}
+            onFetch={doFetch}
           />
 
           {/* Center Pane (Commit Graph OR Diff Viewer OR 3-Way Merge Tool + Optional Bottom Terminal) */}
@@ -881,10 +1622,7 @@ export default function App() {
                     applyResult(createCommit(activeRepo, summary, '', { amend: false, autoStage: false }));
                     setConflictViewPath(null);
                   }}
-                  onAbortMerge={() => {
-                    applyResult(abortMerge(activeRepo));
-                    setConflictViewPath(null);
-                  }}
+                  onAbortMerge={doAbortMerge}
                   onClose={() => setConflictViewPath(null)}
                 />
               ) : fileHistoryState ? (
@@ -906,7 +1644,7 @@ export default function App() {
                   }
                   onSelectCommitInGraph={(sha) => handleSelectRow(sha)}
                   onRestoreVersion={(p, content, shortSha) => {
-                    applyResult(editWorkingFile(activeRepo, p, content), true);
+                    void doWriteWorkingFile(p, content, false);
                     setSelectedRowId('__WIP__');
                     showToast(`Restored '${p}' to commit ${shortSha} in working tree`);
                   }}
@@ -933,19 +1671,19 @@ export default function App() {
                   onOpenFileHistory={(fp, cid) => openFileHistory(fp, cid, snapshotTarget)}
                   onCheckoutTarget={(t) => {
                     if (t.kind === 'branch') {
-                      applyResult(checkoutBranch(activeRepo, t.name));
+                      doCheckoutBranch(t.name);
                     } else if (t.kind === 'remote') {
-                      applyResult(checkoutBranch(activeRepo, t.fullName));
+                      doCheckoutBranch(t.fullName);
                     } else if (t.kind === 'tag') {
                       const tagObj = activeRepo.tags[t.name];
-                      if (tagObj) applyResult(checkoutCommit(activeRepo, tagObj.commitId));
+                      if (tagObj) doCheckoutCommit(tagObj.commitId);
                     } else if (t.kind === 'commit') {
-                      applyResult(checkoutCommit(activeRepo, t.commitId));
+                      doCheckoutCommit(t.commitId);
                     }
                   }}
                   onCreateBranchAt={(sha) => openBranchPrompt(sha)}
                   onRestoreFileToWorking={(fp, content, stageLabel) => {
-                    applyResult(editWorkingFile(activeRepo, fp, content), true);
+                    void doWriteWorkingFile(fp, content, false);
                     setSelectedRowId('__WIP__');
                     showToast(`Restored '${fp}' from ${stageLabel} into working tree`);
                   }}
@@ -960,13 +1698,13 @@ export default function App() {
                   diffLineWrap={settings.diffLineWrap}
                   onClose={() => setActiveDiff(null)}
                   onOpenFileHistory={(fp) => openFileHistory(fp)}
-                  onStageFile={(p) => applyResult(stageFile(activeRepo, p))}
-                  onUnstageFile={(p) => applyResult(unstageFile(activeRepo, p))}
+                  onStageFile={doStageFile}
+                  onUnstageFile={doUnstageFile}
                   onStageHunk={(p, idx) => applyResult(stageHunk(activeRepo, p, idx))}
                   onUnstageHunk={(p, idx) => applyResult(unstageHunk(activeRepo, p, idx))}
                   onDiscardHunk={(p, idx) => applyResult(discardHunk(activeRepo, p, idx))}
                   onSaveWorkingFile={(p, content) => {
-                    applyResult(editWorkingFile(activeRepo, p, content));
+                    void doWriteWorkingFile(p, content, false);
                     setSelectedRowId('__WIP__');
                   }}
                 />
@@ -981,14 +1719,24 @@ export default function App() {
                   showAuthorColumn={settings.showAuthorColumn}
                   dateFormat={settings.dateFormat}
                   onSelectRow={handleSelectRow}
-                  onCheckoutBranch={(name) => applyResult(checkoutBranch(activeRepo, name))}
-                  onCheckoutCommit={(sha) => applyResult(checkoutCommit(activeRepo, sha))}
+                  onCheckoutBranch={doCheckoutBranch}
+                  onCheckoutCommit={doCheckoutCommit}
                   onCreateBranchAt={(sha) => openBranchPrompt(sha)}
                   onCreateTagAt={(sha) => openTagPrompt(sha)}
-                  onMergeBranch={(src) => applyResult(mergeBranch(activeRepo, src))}
-                  onRebaseBranch={(onto) => applyResult(rebaseOnto(activeRepo, onto))}
+                  onMergeBranch={doMergeBranch}
+                  onRebaseBranch={doRebaseBranch}
                   onDragMerge={(src, target) => {
                     const curBranch = activeRepo.head.type === 'branch' ? activeRepo.head.ref : null;
+                    if (isNativeActive) {
+                      void (async () => {
+                        if (curBranch !== target) {
+                          const ok = await runNativeGit(['checkout', target], `Checked out '${target}'`, activeRepo, true);
+                          if (!ok) return;
+                        }
+                        await runNativeGit(['merge', src], `Merged '${src}' into '${target}'`);
+                      })();
+                      return;
+                    }
                     if (curBranch !== target) {
                       const co = checkoutBranch(activeRepo, target);
                       if (!co.ok) {
@@ -1002,6 +1750,16 @@ export default function App() {
                   }}
                   onDragRebase={(src, target) => {
                     const curBranch = activeRepo.head.type === 'branch' ? activeRepo.head.ref : null;
+                    if (isNativeActive) {
+                      void (async () => {
+                        if (curBranch !== src) {
+                          const ok = await runNativeGit(['checkout', src], `Checked out '${src}'`, activeRepo, true);
+                          if (!ok) return;
+                        }
+                        await runNativeGit(['rebase', target], `Rebased '${src}' onto '${target}'`);
+                      })();
+                      return;
+                    }
                     if (curBranch !== src) {
                       const co = checkoutBranch(activeRepo, src);
                       if (!co.ok) {
@@ -1013,11 +1771,17 @@ export default function App() {
                       applyResult(rebaseOnto(activeRepo, target));
                     }
                   }}
-                  onCherryPick={(sha) => applyResult(cherryPickCommit(activeRepo, sha))}
-                  onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
-                  onResetToCommit={(sha, mode) => applyResult(resetBranch(activeRepo, sha, mode))}
+                  onCherryPick={doCherryPick}
+                  onRevertCommit={doRevertCommit}
+                  onResetToCommit={doResetToCommit}
                   onEditCommitMessage={(sha) => openEditCommitPrompt(sha)}
-                  onDropCommit={(sha) => applyResult(dropCommit(activeRepo, sha))}
+                  onDropCommit={(sha) => {
+                    if (isNativeActive) {
+                      void runNativeGit(['rebase', '--onto', `${sha}^`, sha], `Dropped commit ${sha.slice(0, 7)}`);
+                    } else {
+                      applyResult(dropCommit(activeRepo, sha));
+                    }
+                  }}
                   onMoveCommit={(sha, dir) => applyResult(moveCommit(activeRepo, sha, dir))}
                   onInteractiveRebase={(baseId) => setRebaseBaseCommitId(baseId)}
                   onCreatePatch={(sha) => {
@@ -1051,7 +1815,7 @@ export default function App() {
                       : null;
                     if (first) setConflictViewPath(first);
                   }}
-                  onAbortMerge={() => applyResult(abortMerge(activeRepo))}
+                  onAbortMerge={doAbortMerge}
                 />
               )}
             </div>
@@ -1105,29 +1869,27 @@ export default function App() {
               setFileHistoryState(null);
               setConflictViewPath(p);
             }}
-            onStageFile={(p) => applyResult(stageFile(activeRepo, p))}
-            onUnstageFile={(p) => applyResult(unstageFile(activeRepo, p))}
-            onStageAll={() => applyResult(stageAll(activeRepo))}
-            onUnstageAll={() => applyResult(unstageAll(activeRepo))}
-            onDiscardFile={(p) => applyResult(discardFile(activeRepo, p))}
-            onCreateFile={(p, content) => applyResult(createWorkingFile(activeRepo, p, content))}
-            onDeleteFile={(p) => applyResult(deleteWorkingFile(activeRepo, p))}
-            onCommit={(summary, body, amend, autoStage) =>
-              applyResult(createCommit(activeRepo, summary, body, { amend, autoStage }))
-            }
+            onStageFile={doStageFile}
+            onUnstageFile={doUnstageFile}
+            onStageAll={doStageAll}
+            onUnstageAll={doUnstageAll}
+            onDiscardFile={doDiscardFile}
+            onCreateFile={(p, content) => void doWriteWorkingFile(p, content, true)}
+            onDeleteFile={(p) => void doDeleteWorkingFile(p)}
+            onCommit={doCommit}
             onSelectCommit={(sha) => handleSelectRow(sha)}
             onCreateBranchAt={(sha) => openBranchPrompt(sha)}
             onCreateTagAt={(sha) => openTagPrompt(sha)}
-            onCherryPick={(sha) => applyResult(cherryPickCommit(activeRepo, sha))}
-            onRevertCommit={(sha) => applyResult(revertCommit(activeRepo, sha))}
+            onCherryPick={doCherryPick}
+            onRevertCommit={doRevertCommit}
             onCopySha={handleCopySha}
             onPopStash={(id) => {
-              applyResult(applyStash(activeRepo, id, true));
+              doApplyStash(id, true);
               setSelectedStashId(null);
             }}
-            onApplyStash={(id) => applyResult(applyStash(activeRepo, id, false))}
+            onApplyStash={(id) => doApplyStash(id, false)}
             onDropStash={(id) => {
-              applyResult(dropStash(activeRepo, id));
+              doDropStash(id);
               setSelectedStashId(null);
             }}
             onMergePr={(prId) => {
@@ -1147,24 +1909,59 @@ export default function App() {
 
       <RepoManagerModal
         open={repoModalOpen}
+        initialTab={repoModalTab}
+        isDesktop={isDesktop}
+        defaultCloneDir={
+          desktopHomeDir && settings.defaultCloneDir === '~/Projects'
+            ? `${desktopHomeDir}/Projects`
+            : settings.defaultCloneDir
+        }
+        defaultBranchName={settings.defaultBranchName}
+        recentRepos={recentRepos}
         onClose={() => setRepoModalOpen(false)}
-        onCreateBlank={(name) => {
-          const fresh = createBlankRepo(name);
+        onOpenIntegrations={(prov) => openSettings('integrations', prov ?? 'github')}
+        onOpenNativePath={handleOpenNativePath}
+        onRemoveRecentRepo={(p) => setRecentRepos(removeRecentLocalRepo(p))}
+        onPickNativeFolder={pickNativeFolder}
+        onCloneNativeRepo={handleCloneNativeRepo}
+        onInitNativeRepo={handleInitNativeRepo}
+        onClonedWebRepo={(newRepo) => {
+          setRepos((prev) => [...prev, newRepo]);
+          handleSelectRepo(newRepo.id);
+          showToast(`Cloned '${newRepo.name}'`);
+        }}
+        onCreateBlank={(name, defaultBranch) => {
+          const userName = settings.gitUserName.trim() || 'Git User';
+          const userEmail = settings.gitUserEmail.trim() || 'user@example.com';
+          const fresh = createBlankRepo(name, {
+            defaultBranch: defaultBranch || settings.defaultBranchName || 'main',
+            user: {
+              name: userName,
+              email: userEmail,
+              initials: computeInitials(userName),
+              color: '#14B8A6',
+            },
+          });
           setRepos((prev) => [...prev, fresh]);
           handleSelectRepo(fresh.id);
           showToast(`Initialized repository '${fresh.name}'`);
         }}
         onImportFolder={(name, files) => {
-          const imported = createBlankRepo(name, files);
+          const userName = settings.gitUserName.trim() || 'Git User';
+          const userEmail = settings.gitUserEmail.trim() || 'user@example.com';
+          const imported = createBlankRepo(name, {
+            files,
+            defaultBranch: settings.defaultBranchName || 'main',
+            user: {
+              name: userName,
+              email: userEmail,
+              initials: computeInitials(userName),
+              color: '#14B8A6',
+            },
+          });
           setRepos((prev) => [...prev, imported]);
           handleSelectRepo(imported.id);
           showToast(`Imported '${imported.name}' (${Object.keys(files).length} files)`);
-        }}
-        onResetDemos={() => {
-          const fresh = [createGitdrasilCoreRepo(), createAtlasUiRepo()];
-          setRepos(fresh);
-          handleSelectRepo(fresh[0].id);
-          showToast('Restored demo repositories');
         }}
       />
 
@@ -1175,7 +1972,7 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
       />
 
-      {rebaseBaseCommitId && activeRepo.commits[rebaseBaseCommitId] && (
+      {activeRepo && rebaseBaseCommitId && activeRepo.commits[rebaseBaseCommitId] && (
         <InteractiveRebaseModal
           baseCommit={activeRepo.commits[rebaseBaseCommitId]}
           commits={getLinearChildrenOfCommit(activeRepo, rebaseBaseCommitId)}

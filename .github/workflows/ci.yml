@@ -1,0 +1,40 @@
+name: CI (Typecheck, Build & Manifest Verification)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+      - release
+
+jobs:
+  validate:
+    name: Verify Manifests, Typecheck & Build
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup shared Node environment
+        uses: ./.github/actions/setup-gitdrasil-env
+        with:
+          install-npm: 'true'
+
+      - name: Verify VERSION matches all manifests
+        run: npm run version:verify
+
+      - name: Typecheck, test & build web client
+        run: |
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Typecheck & build VS Code extension
+        working-directory: vscode-extension
+        run: |
+          npm install
+          npm run typecheck
+          npm run build

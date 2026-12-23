@@ -110,6 +110,10 @@ export interface RepoState extends RepoSnapshot {
   description: string;
   remoteUrl: string;
   defaultBranch: string;
+  /** 'native' when backed by a real local Git repo via Tauri desktop; 'sandbox' in web/demo */
+  sourceMode?: 'sandbox' | 'native';
+  /** Absolute filesystem path when sourceMode === 'native' */
+  localPath?: string;
   currentUser: GitAuthor;
   /** Unfetched commits sitting on the simulated remote to demonstrate real Fetch / Pull */
   pendingRemoteCommits: GitCommit[];

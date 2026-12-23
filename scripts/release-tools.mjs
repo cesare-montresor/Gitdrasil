@@ -239,6 +239,7 @@ package() {
 
   const exeSha = (sums.get('Gitdrasil-windows-x64-setup.exe') || '').toUpperCase() || 'REPLACE_WITH_SHA256';
   const msiSha = (sums.get('Gitdrasil-windows-x64.msi') || '').toUpperCase() || 'REPLACE_WITH_SHA256';
+  const arm64ExeSha = (sums.get('Gitdrasil-windows-arm64-setup.exe') || '').toUpperCase() || 'REPLACE_WITH_SHA256';
   const wingetManifest = `# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: Gitdrasil.Gitdrasil
 PackageVersion: ${version}
@@ -259,6 +260,11 @@ Installers:
     Scope: machine
     InstallerUrl: ${baseUrl}/Gitdrasil-windows-x64.msi
     InstallerSha256: ${msiSha}
+  - Architecture: arm64
+    InstallerType: nullsoft
+    Scope: user
+    InstallerUrl: ${baseUrl}/Gitdrasil-windows-arm64-setup.exe
+    InstallerSha256: ${arm64ExeSha}
 ManifestType: installer
 ManifestVersion: 1.6.0
 `;
@@ -373,8 +379,9 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
 
   const downloads = [
     { os: 'macos', label: 'macOS Universal', format: '.dmg · .zip', arch: 'Apple Silicon & Intel', file: 'Gitdrasil-macos-universal.dmg', cmd: 'Open .dmg and drag Gitdrasil.app to Applications' },
-    { os: 'windows', label: 'Windows Setup', format: '.exe (NSIS)', arch: 'x64 (Windows 10/11)', file: 'Gitdrasil-windows-x64-setup.exe', cmd: 'Run Gitdrasil-windows-x64-setup.exe' },
-    { os: 'windows', label: 'Windows MSI', format: '.msi (WiX)', arch: 'x64 Enterprise / Silent', file: 'Gitdrasil-windows-x64.msi', cmd: 'msiexec /i Gitdrasil-windows-x64.msi' },
+    { os: 'windows', label: 'Windows x64 Setup', format: '.exe (NSIS)', arch: 'x64 (Windows 10/11)', file: 'Gitdrasil-windows-x64-setup.exe', cmd: 'Run Gitdrasil-windows-x64-setup.exe' },
+    { os: 'windows', label: 'Windows x64 MSI', format: '.msi (WiX)', arch: 'x64 Enterprise / Silent', file: 'Gitdrasil-windows-x64.msi', cmd: 'msiexec /i Gitdrasil-windows-x64.msi' },
+    { os: 'windows', label: 'Windows ARM64', format: '.exe (NSIS) · .zip', arch: 'ARM64 (Windows 11 ARM)', file: 'Gitdrasil-windows-arm64-setup.exe', cmd: 'Run Gitdrasil-windows-arm64-setup.exe' },
     { os: 'linux', label: 'Debian / Ubuntu / Mint', format: '.deb', arch: 'x64 & ARM64', file: 'Gitdrasil-linux-x64.deb', cmd: 'sudo apt install ./Gitdrasil-linux-x64.deb' },
     { os: 'linux', label: 'Fedora / RHEL / SUSE', format: '.rpm', arch: 'x64 & ARM64', file: 'Gitdrasil-linux-x64.rpm', cmd: 'sudo dnf install ./Gitdrasil-linux-x64.rpm' },
     { os: 'linux', label: 'Universal Linux', format: '.AppImage', arch: 'x64 & ARM64', file: 'Gitdrasil-linux-x64.AppImage', cmd: 'chmod +x Gitdrasil-linux-x64.AppImage && ./Gitdrasil-linux-x64.AppImage' },

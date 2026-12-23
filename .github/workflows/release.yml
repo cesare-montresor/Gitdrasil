@@ -65,10 +65,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Setup shared Node environment
+        uses: ./.github/actions/setup-gitdrasil-env
 
       - name: Inspect VERSION, Git tags, GitHub Release assets & registries
         id: inspect
@@ -140,8 +138,10 @@ jobs:
               runner: 'macos-latest',
               platform: 'macos',
               arch: 'universal',
+              rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin',
               tauri_args: '--target universal-apple-darwin --bundles dmg,app',
               target_dir: 'src-tauri/target/universal-apple-darwin/release/bundle',
+              binary_path: '',
               required: ['Gitdrasil-macos-universal.dmg', 'Gitdrasil-macos-universal.zip'],
             },
             {
@@ -149,8 +149,10 @@ jobs:
               runner: 'windows-latest',
               platform: 'windows',
               arch: 'x64',
-              tauri_args: '--bundles nsis,msi',
-              target_dir: 'src-tauri/target/release/bundle',
+              rust_targets: 'x86_64-pc-windows-msvc',
+              tauri_args: '--target x86_64-pc-windows-msvc --bundles nsis,msi',
+              target_dir: 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle',
+              binary_path: 'src-tauri/target/x86_64-pc-windows-msvc/release/gitdrasil.exe',
               required: [
                 'Gitdrasil-windows-x64-setup.exe',
                 'Gitdrasil-windows-x64.msi',
@@ -158,12 +160,28 @@ jobs:
               ],
             },
             {
+              os_label: 'windows-arm64',
+              runner: 'windows-11-arm',
+              platform: 'windows',
+              arch: 'arm64',
+              rust_targets: 'aarch64-pc-windows-msvc',
+              tauri_args: '--target aarch64-pc-windows-msvc --bundles nsis',
+              target_dir: 'src-tauri/target/aarch64-pc-windows-msvc/release/bundle',
+              binary_path: 'src-tauri/target/aarch64-pc-windows-msvc/release/gitdrasil.exe',
+              required: [
+                'Gitdrasil-windows-arm64-setup.exe',
+                'Gitdrasil-windows-arm64-portable.zip',
+              ],
+            },
+            {
               os_label: 'linux-x64',
               runner: 'ubuntu-22.04',
               platform: 'linux',
               arch: 'x64',
+              rust_targets: '',
               tauri_args: '--bundles deb,rpm,appimage',
               target_dir: 'src-tauri/target/release/bundle',
+              binary_path: '',
               required: [
                 'Gitdrasil-linux-x64.deb',
                 'Gitdrasil-linux-x64.rpm',
@@ -177,8 +195,10 @@ jobs:
               runner: 'ubuntu-24.04-arm',
               platform: 'linux',
               arch: 'arm64',
+              rust_targets: '',
               tauri_args: '--bundles deb,rpm,appimage',
               target_dir: 'src-tauri/target/release/bundle',
+              binary_path: '',
               required: [
                 'Gitdrasil-linux-arm64.deb',
                 'Gitdrasil-linux-arm64.rpm',
@@ -229,7 +249,6 @@ jobs:
           writeOut('need_pages', String(needPages));
           writeOut('openvsx_published', String(openvsxPublished));
 
-          // Write clear GitHub Actions Job Summary
           const summaryLines = [
             `## Gitdrasil Release Plan — \`${tag}\``,
             '',
@@ -265,132 +284,15 @@ jobs:
           path: plan-out/release-notes.md
 
   # ---------------------------------------------------------------------------
-  # 2. Build ONLY missing desktop OS clients
+  # 2. Build ONLY missing desktop OS clients via shared reusable workflow
   # ---------------------------------------------------------------------------
   build-clients:
-    name: Build ${{ matrix.os_label }}
+    name: Build Desktop Clients
     needs: [plan]
     if: needs.plan.outputs.should_stop != 'true' && needs.plan.outputs.need_clients == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJson(needs.plan.outputs.missing_clients_matrix) }}
-
-    runs-on: ${{ matrix.runner }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Sync VERSION across manifests
-        run: node scripts/release-tools.mjs sync
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - name: Install Linux packaging dependencies (.deb, .rpm, .AppImage, .flatpak)
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
-            pkg-config \
-            rpm \
-            file \
-            zip \
-            flatpak \
-            flatpak-builder
-
-      - name: Install GNOME 47 Flatpak runtime & SDK
-        if: matrix.platform == 'linux'
-        run: |
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
-
-      - name: Install frontend dependencies
-        run: npm install
-
-      - name: Build Tauri native installers
-        run: npx @tauri-apps/cli build ${{ matrix.tauri_args }}
-
-      - name: Stage macOS Universal installers (.dmg + .zip)
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          mkdir -p release-out dist-stage
-          DMG_FILE=$(ls "${{ matrix.target_dir }}/dmg/"*.dmg | head -n 1 || true)
-          if [ -n "$DMG_FILE" ]; then
-            cp "$DMG_FILE" "release-out/Gitdrasil-macos-universal.dmg"
-            cp "$DMG_FILE" dist-stage/
-          fi
-          cp -R "${{ matrix.target_dir }}/macos/Gitdrasil.app" dist-stage/
-          (cd dist-stage && ditto -c -k --sequesterRsrc . "../release-out/Gitdrasil-macos-universal.zip")
-          ls -lh release-out/
-
-      - name: Stage Windows x64 installers (.exe NSIS + .msi WiX + portable .zip)
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path release-out, dist-stage | Out-Null
-          $nsis = Get-ChildItem "${{ matrix.target_dir }}/nsis/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($nsis) {
-            Copy-Item $nsis.FullName "release-out/Gitdrasil-windows-x64-setup.exe"
-            Copy-Item $nsis.FullName "dist-stage/Gitdrasil-windows-x64-setup.exe"
-          }
-          $msi = Get-ChildItem "${{ matrix.target_dir }}/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($msi) {
-            Copy-Item $msi.FullName "release-out/Gitdrasil-windows-x64.msi"
-            Copy-Item $msi.FullName "dist-stage/Gitdrasil-windows-x64.msi"
-          }
-          Copy-Item "src-tauri/target/release/gitdrasil.exe" "dist-stage/Gitdrasil.exe" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "dist-stage/*" -DestinationPath "release-out/Gitdrasil-windows-x64-portable.zip" -Force
-          Get-ChildItem release-out/
-
-      - name: Stage Linux ${{ matrix.arch }} installers (.deb + .rpm + .AppImage + .flatpak + .zip)
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          mkdir -p release-out dist-stage
-          DEB_FILE=$(ls "${{ matrix.target_dir }}/deb/"*.deb | head -n 1 || true)
-          RPM_FILE=$(ls "${{ matrix.target_dir }}/rpm/"*.rpm | head -n 1 || true)
-          APP_FILE=$(ls "${{ matrix.target_dir }}/appimage/"*.AppImage | head -n 1 || true)
-
-          if [ -n "$DEB_FILE" ]; then
-            cp "$DEB_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.deb"
-            cp "$DEB_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.deb"
-          fi
-          if [ -n "$RPM_FILE" ]; then
-            cp "$RPM_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.rpm"
-            cp "$RPM_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.rpm"
-          fi
-          if [ -n "$APP_FILE" ]; then
-            cp "$APP_FILE" "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
-            chmod +x "release-out/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
-            cp "$APP_FILE" "dist-stage/Gitdrasil-linux-${{ matrix.arch }}.AppImage"
-          fi
-
-          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build flatpak/dev.gitdrasil.app.yml
-          flatpak build-bundle flatpak-repo "release-out/Gitdrasil-linux-${{ matrix.arch }}.flatpak" dev.gitdrasil.app
-
-          (cd dist-stage && zip -r "../release-out/Gitdrasil-linux-${{ matrix.arch }}.zip" .)
-          ls -lh release-out/
-
-      - name: Upload ${{ matrix.os_label }} release assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: gitdrasil-${{ matrix.os_label }}
-          path: release-out/*
+    uses: ./.github/workflows/build-desktop-clients.yml
+    with:
+      targets_json: ${{ needs.plan.outputs.missing_clients_matrix }}
 
   # ---------------------------------------------------------------------------
   # 3. Build VS Code extension (.vsix) ONLY if missing
@@ -405,13 +307,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup shared Node & VERSION sync
+        uses: ./.github/actions/setup-gitdrasil-env
         with:
-          node-version: 22
-
-      - name: Sync VERSION into extension manifest
-        run: node scripts/release-tools.mjs sync
+          sync-version: 'true'
 
       - name: Install extension dependencies
         working-directory: vscode-extension
@@ -452,10 +351,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Setup shared Node environment
+        uses: ./.github/actions/setup-gitdrasil-env
 
       - name: Create & push Git tag if missing
         if: needs.plan.outputs.tag_exists != 'true'
@@ -512,9 +409,10 @@ jobs:
           (cd release-files && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
           ls -lh release-files/
 
-      - name: Compose release body from CHANGELOG.md + download table
+      - name: Compose release body from CHANGELOG.md + direct clickable download table
         run: |
           TAG="${{ needs.plan.outputs.tag }}"
+          DL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
           {
             cat meta-notes/release-notes.md
             echo ""
@@ -522,19 +420,20 @@ jobs:
             echo ""
             echo "### Direct Desktop Installers & Extensions — Gitdrasil ${TAG}"
             echo ""
-            echo "| Platform | Direct Installer | Install / Notes |"
+            echo "| Platform | Direct Installer(s) | Portable / Install Notes |"
             echo "| --- | --- | --- |"
-            echo "| **macOS (Apple Silicon + Intel)** | \`Gitdrasil-macos-universal.dmg\` | \`Gitdrasil-macos-universal.zip\` (\`.app\` + \`.dmg\`) |"
-            echo "| **Windows (x64)** | \`Gitdrasil-windows-x64-setup.exe\` (NSIS) · \`Gitdrasil-windows-x64.msi\` (WiX) | \`Gitdrasil-windows-x64-portable.zip\` |"
-            echo "| **Debian / Ubuntu / Mint (x64)** | \`Gitdrasil-linux-x64.deb\` | \`sudo apt install ./Gitdrasil-linux-x64.deb\` |"
-            echo "| **Fedora / RHEL / openSUSE (x64)** | \`Gitdrasil-linux-x64.rpm\` | \`sudo dnf install ./Gitdrasil-linux-x64.rpm\` |"
-            echo "| **Universal Linux (x64)** | \`Gitdrasil-linux-x64.AppImage\` | \`chmod +x Gitdrasil-linux-x64.AppImage\` |"
-            echo "| **Linux Flatpak (x64)** | \`Gitdrasil-linux-x64.flatpak\` | \`flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app\` |"
-            echo "| **Linux ARM64** | \`Gitdrasil-linux-arm64.deb\` · \`Gitdrasil-linux-arm64.rpm\` · \`Gitdrasil-linux-arm64.AppImage\` · \`Gitdrasil-linux-arm64.flatpak\` | Raspberry Pi / ARM Linux |"
-            echo "| **VS Code Sidebar Extension** | \`gitdrasil-vscode.vsix\` | \`code --install-extension gitdrasil-vscode.vsix\` |"
-            echo "| **Package Manager Manifests** | \`package-manifests.zip\` | Homebrew Cask (\`gitdrasil.rb\`), AUR \`PKGBUILD\`, Winget YAML, Flathub summary |"
-            echo "| **All Platforms Bundle** | \`Gitdrasil-all-clients.zip\` | Includes all platform ZIPs + VSIX |"
-            echo "| **Checksums** | \`SHA256SUMS.txt\` | Verify with \`sha256sum -c SHA256SUMS.txt\` |"
+            echo "| **Windows (x64)** | [Gitdrasil-windows-x64-setup.exe](${DL}/Gitdrasil-windows-x64-setup.exe) (NSIS) · [Gitdrasil-windows-x64.msi](${DL}/Gitdrasil-windows-x64.msi) (WiX) | [Gitdrasil-windows-x64-portable.zip](${DL}/Gitdrasil-windows-x64-portable.zip) |"
+            echo "| **Windows (ARM64)** | [Gitdrasil-windows-arm64-setup.exe](${DL}/Gitdrasil-windows-arm64-setup.exe) (NSIS) | [Gitdrasil-windows-arm64-portable.zip](${DL}/Gitdrasil-windows-arm64-portable.zip) |"
+            echo "| **macOS (Apple Silicon + Intel)** | [Gitdrasil-macos-universal.dmg](${DL}/Gitdrasil-macos-universal.dmg) | [Gitdrasil-macos-universal.zip](${DL}/Gitdrasil-macos-universal.zip) (\`.app\` + \`.dmg\`) |"
+            echo "| **Debian / Ubuntu / Mint (x64)** | [Gitdrasil-linux-x64.deb](${DL}/Gitdrasil-linux-x64.deb) | \`sudo apt install ./Gitdrasil-linux-x64.deb\` |"
+            echo "| **Fedora / RHEL / openSUSE (x64)** | [Gitdrasil-linux-x64.rpm](${DL}/Gitdrasil-linux-x64.rpm) | \`sudo dnf install ./Gitdrasil-linux-x64.rpm\` |"
+            echo "| **Universal Linux (x64)** | [Gitdrasil-linux-x64.AppImage](${DL}/Gitdrasil-linux-x64.AppImage) | \`chmod +x Gitdrasil-linux-x64.AppImage\` |"
+            echo "| **Linux Flatpak (x64)** | [Gitdrasil-linux-x64.flatpak](${DL}/Gitdrasil-linux-x64.flatpak) | \`flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app\` |"
+            echo "| **Linux ARM64** | [deb](${DL}/Gitdrasil-linux-arm64.deb) · [rpm](${DL}/Gitdrasil-linux-arm64.rpm) · [AppImage](${DL}/Gitdrasil-linux-arm64.AppImage) · [flatpak](${DL}/Gitdrasil-linux-arm64.flatpak) | Raspberry Pi / ARM Linux |"
+            echo "| **VS Code Sidebar Extension** | [gitdrasil-vscode.vsix](${DL}/gitdrasil-vscode.vsix) | \`code --install-extension gitdrasil-vscode.vsix\` |"
+            echo "| **Package Manager Manifests** | [package-manifests.zip](${DL}/package-manifests.zip) | Homebrew Cask, AUR \`PKGBUILD\`, Winget (x64 + ARM64), Flathub summary |"
+            echo "| **All Platforms Bundle** | [Gitdrasil-all-clients.zip](${DL}/Gitdrasil-all-clients.zip) | Includes all platform ZIPs + VSIX |"
+            echo "| **Checksums** | [SHA256SUMS.txt](${DL}/SHA256SUMS.txt) | Verify with \`sha256sum -c SHA256SUMS.txt\` |"
           } > release-body.md
 
       - name: Create or update GitHub Release
@@ -579,10 +478,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Setup shared Node environment
+        uses: ./.github/actions/setup-gitdrasil-env
 
       - name: Retrieve release assets (artifact or existing GitHub Release)
         env:
@@ -680,17 +577,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup shared Node environment & install dependencies
+        uses: ./.github/actions/setup-gitdrasil-env
         with:
-          node-version: 22
+          install-npm: 'true'
 
       - name: Build client-only Web Demo bundle (relative paths for /demo/)
         env:
           VITE_BASE_PATH: './'
-        run: |
-          npm install
-          npm run build
+        run: npm run build
 
       - name: Download checksums & extract changelog notes
         env:

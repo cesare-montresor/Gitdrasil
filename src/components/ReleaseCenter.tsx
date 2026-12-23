@@ -51,6 +51,7 @@ interface PlatformTargetSpec {
   assetName: string;
   installCmd: string;
   matchCategories: ReleaseAssetCategory[];
+  assetFilter?: (name: string) => boolean;
 }
 
 const RELEASE_MATRIX: PlatformTargetSpec[] = [
@@ -65,14 +66,26 @@ const RELEASE_MATRIX: PlatformTargetSpec[] = [
     matchCategories: ['macos'],
   },
   {
-    id: 'windows',
+    id: 'windows-x64',
     osGroup: 'windows',
-    platform: 'Windows',
+    platform: 'Windows (x64)',
     formats: '.exe (NSIS) · .msi (WiX) · .zip',
     arch: 'x64 (Windows 10/11)',
     assetName: 'Gitdrasil-windows-x64-setup.exe',
     installCmd: 'Run Gitdrasil-windows-x64-setup.exe or msiexec /i Gitdrasil-windows-x64.msi',
     matchCategories: ['windows'],
+    assetFilter: (name) => !name.toLowerCase().includes('arm64'),
+  },
+  {
+    id: 'windows-arm64',
+    osGroup: 'windows',
+    platform: 'Windows (ARM64)',
+    formats: '.exe (NSIS) · .zip',
+    arch: 'ARM64 (Windows 11 on ARM)',
+    assetName: 'Gitdrasil-windows-arm64-setup.exe',
+    installCmd: 'Run Gitdrasil-windows-arm64-setup.exe',
+    matchCategories: ['windows'],
+    assetFilter: (name) => name.toLowerCase().includes('arm64'),
   },
   {
     id: 'linux-deb',
@@ -313,8 +326,10 @@ export const ReleaseCenter: React.FC<ReleaseCenterProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {RELEASE_MATRIX.map((target) => {
             const isRecommended = hostOs !== 'unknown' && target.osGroup === hostOs;
-            const matchingAssets = liveAssets.filter((a) =>
-              target.matchCategories.includes(a.category)
+            const matchingAssets = liveAssets.filter(
+              (a) =>
+                target.matchCategories.includes(a.category) &&
+                (!target.assetFilter || target.assetFilter(a.name))
             );
 
             return (

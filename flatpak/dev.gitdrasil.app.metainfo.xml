@@ -25,6 +25,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-23">
+      <description>
+        <p>Gitdrasil v0.3.0 cross-platform release.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-23">
       <description>
         <p>Initial cross-platform desktop release with customizable themes, system snapshot preview, single-file history summaries, and universal OAuth2/SSH Git provider support.</p>

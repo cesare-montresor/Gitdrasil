@@ -119,8 +119,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   diffLineWrap: false,
   showBaseInThreeWay: true,
 
-  gitUserName: 'Elena Rostova',
-  gitUserEmail: 'elena@gitdrasil.dev',
+  gitUserName: 'Git User',
+  gitUserEmail: 'user@example.com',
   pullStrategy: 'merge',
   pruneOnFetch: true,
   gpgSignCommits: false,
