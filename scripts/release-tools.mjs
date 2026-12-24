@@ -387,11 +387,13 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     { os: 'linux', label: 'Universal Linux', format: '.AppImage', arch: 'x64 & ARM64', file: 'Gitdrasil-linux-x64.AppImage', cmd: 'chmod +x Gitdrasil-linux-x64.AppImage && ./Gitdrasil-linux-x64.AppImage' },
     { os: 'linux', label: 'Linux Flatpak', format: '.flatpak', arch: 'x64 & ARM64 Sandboxed', file: 'Gitdrasil-linux-x64.flatpak', cmd: 'flatpak install --user ./Gitdrasil-linux-x64.flatpak && flatpak run dev.gitdrasil.app' },
     { os: 'editor', label: 'VS Code Extension', format: '.vsix', arch: 'VS Code & Open VSX', file: 'gitdrasil-vscode.vsix', cmd: 'code --install-extension gitdrasil-vscode.vsix' },
-  ].map((d) => ({
-    ...d,
-    url: `${baseUrl}/${d.file}`,
-    sha256: sums.get(d.file) || null,
-  }));
+  ]
+    .filter((d) => (sums.size > 0 ? sums.has(d.file) : d.os !== 'macos'))
+    .map((d) => ({
+      ...d,
+      url: `${baseUrl}/${d.file}`,
+      sha256: sums.get(d.file) || null,
+    }));
 
   const releasesJson = {
     name: 'Gitdrasil',
@@ -998,8 +1000,8 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
             <div class="demo-placeholder">
               <h3>Try Gitdrasil Right in Your Browser</h3>
               <p>
-                Explore the preloaded multi-branch repository, right-click branches and tags, inspect snapshots,
-                resolve a merge conflict, and customize dark or light themes locally in your browser.
+                Initialize a fresh repository or import a local folder right inside your browser to try branching,
+                staging, snapshots, 3-way merge resolution, and custom dark/light themes with zero installation.
               </p>
               ${
                 hasWebDemo
