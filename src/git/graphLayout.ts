@@ -117,26 +117,61 @@ export function buildCommitGraph(
     }
   }
 
-  // Priority queue (simple sorted pick since repo commits are <= a few hundred)
-  const ready: string[] = [];
+  // Binary max-heap keyed by commit timestamp for O(V log W) topological ordering
+  const heap: string[] = [];
+  const tsOf = (id: string) => repo.commits[id]?.timestamp ?? 0;
+  const heapPush = (id: string) => {
+    heap.push(id);
+    let idx = heap.length - 1;
+    const ts = tsOf(id);
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (tsOf(heap[parent]) >= ts) break;
+      heap[idx] = heap[parent];
+      idx = parent;
+    }
+    heap[idx] = id;
+  };
+  const heapPop = (): string => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      let idx = 0;
+      const lastTs = tsOf(last);
+      const len = heap.length;
+      while (true) {
+        const left = (idx << 1) + 1;
+        const right = left + 1;
+        let largest = idx;
+        let largestTs = lastTs;
+        if (left < len && tsOf(heap[left]) > largestTs) {
+          largest = left;
+          largestTs = tsOf(heap[left]);
+        }
+        if (right < len && tsOf(heap[right]) > largestTs) {
+          largest = right;
+        }
+        if (largest === idx) break;
+        heap[idx] = heap[largest];
+        idx = largest;
+      }
+      heap[idx] = last;
+    }
+    return top;
+  };
+
   for (const [id, deg] of inDegree.entries()) {
-    if (deg === 0) ready.push(id);
+    if (deg === 0) heapPush(id);
   }
 
   const orderedIds: string[] = [];
-  while (ready.length > 0) {
-    // Prefer default branch tip or newest commit timestamp
-    ready.sort((a, b) => {
-      const ca = repo.commits[a];
-      const cb = repo.commits[b];
-      return (cb?.timestamp ?? 0) - (ca?.timestamp ?? 0);
-    });
-    const next = ready.shift()!;
+  while (heap.length > 0) {
+    const next = heapPop();
     orderedIds.push(next);
     for (const p of childrenMap.get(next) ?? []) {
       const d = (inDegree.get(p) ?? 1) - 1;
       inDegree.set(p, d);
-      if (d === 0) ready.push(p);
+      if (d === 0) heapPush(p);
     }
   }
 

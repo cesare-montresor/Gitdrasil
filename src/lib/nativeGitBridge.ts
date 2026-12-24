@@ -73,8 +73,10 @@ export interface NativeRepoSnapshot {
   remotes: string[];
   statuses: NativeFileStatusEntry[];
   headFiles: Record<string, string>;
-  indexFiles: Record<string, string>;
-  workingFiles: Record<string, string>;
+  indexOverrides?: Record<string, string | null>;
+  workingOverrides?: Record<string, string | null>;
+  indexFiles?: Record<string, string>;
+  workingFiles?: Record<string, string>;
 }
 
 export interface NativeGitCommandResult {
@@ -284,6 +286,8 @@ export function hydrateNativeRepo(
   const knownIds = new Set(snap.commits.map((c) => c.id));
   const headId = snap.headCommitId || snap.commits[0]?.id || '';
 
+  const sharedHeadFiles = snap.headFiles;
+
   snap.commits.forEach((c, idx) => {
     const existingFiles = existingRepo?.commits[c.id]?.files;
     commits[c.id] = {
@@ -294,7 +298,7 @@ export function hydrateNativeRepo(
       author: makeNativeAuthor(c.authorName, c.authorEmail, idx),
       timestamp: c.timestamp,
       parents: c.parents.filter((p) => knownIds.has(p)),
-      files: c.id === headId ? { ...snap.headFiles } : existingFiles ?? { ...snap.headFiles },
+      files: c.id === headId ? sharedHeadFiles : existingFiles ?? sharedHeadFiles,
     };
   });
 
@@ -379,6 +383,33 @@ export function hydrateNativeRepo(
     ? { type: 'branch', ref: snap.currentBranch }
     : { type: 'detached', commitId: fallbackHeadId };
 
+  // Reconstruct stagingIndex and workingTree from delta overrides (falling back to full maps if present)
+  const stagingIndex: Record<string, string> = snap.indexFiles
+    ? { ...snap.indexFiles }
+    : { ...sharedHeadFiles };
+  if (snap.indexOverrides) {
+    for (const [p, content] of Object.entries(snap.indexOverrides)) {
+      if (content === null) {
+        delete stagingIndex[p];
+      } else {
+        stagingIndex[p] = content;
+      }
+    }
+  }
+
+  const workingTree: Record<string, string> = snap.workingFiles
+    ? { ...snap.workingFiles }
+    : { ...stagingIndex };
+  if (snap.workingOverrides) {
+    for (const [p, content] of Object.entries(snap.workingOverrides)) {
+      if (content === null) {
+        delete workingTree[p];
+      } else {
+        workingTree[p] = content;
+      }
+    }
+  }
+
   return {
     id: existingRepo?.id || nativeRepoIdFromPath(snap.path),
     name: snap.name,
@@ -399,8 +430,8 @@ export function hydrateNativeRepo(
     stashes,
     pullRequests: existingRepo?.pullRequests ?? [],
     head,
-    workingTree: { ...snap.workingFiles },
-    stagingIndex: { ...snap.indexFiles },
+    workingTree,
+    stagingIndex,
     mergeState: null,
     pendingRemoteCommits: [],
     pendingRemoteRefs: {},

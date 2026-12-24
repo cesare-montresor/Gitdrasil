@@ -71,8 +71,8 @@ pub struct NativeRepoSnapshot {
     pub remotes: Vec<String>,
     pub statuses: Vec<NativeFileStatusEntry>,
     pub head_files: HashMap<String, String>,
-    pub index_files: HashMap<String, String>,
-    pub working_files: HashMap<String, String>,
+    pub index_overrides: HashMap<String, Option<String>>,
+    pub working_overrides: HashMap<String, Option<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -393,38 +393,38 @@ pub fn inspect_local_repo(repo_path: &str) -> Result<NativeRepoSnapshot, String>
         }
     }
 
-    // Build staging index snapshot starting from HEAD and applying staged changes
-    let mut index_files = head_files.clone();
+    // Build delta-only staging index overrides (relative to HEAD) to avoid cloning all head_files
+    let mut index_overrides: HashMap<String, Option<String>> = HashMap::new();
     if let Ok(index) = repo.index() {
         for st in &statuses {
             if let Some(ref staged_kind) = st.staged {
                 if staged_kind == "deleted" {
-                    index_files.remove(&st.path);
+                    index_overrides.insert(st.path.clone(), None);
                 } else if let Some(entry) = index.get_path(Path::new(&st.path), 0) {
                     if let Some(text) = read_blob_utf8(&repo, entry.id) {
-                        index_files.insert(st.path.clone(), text);
+                        index_overrides.insert(st.path.clone(), Some(text));
                     }
                 }
             }
         }
     }
 
-    // Build working tree snapshot starting from index and applying unstaged changes
-    let mut working_files = index_files.clone();
+    // Build delta-only working tree overrides (relative to staging index)
+    let mut working_overrides: HashMap<String, Option<String>> = HashMap::new();
     for st in &statuses {
         if let Some(ref wt_kind) = st.unstaged {
             if wt_kind == "deleted" {
-                working_files.remove(&st.path);
+                working_overrides.insert(st.path.clone(), None);
             } else {
                 let full_file = canonical_root.join(&st.path);
                 if let Some(text) = read_small_utf8_file(&full_file) {
-                    working_files.insert(st.path.clone(), text);
+                    working_overrides.insert(st.path.clone(), Some(text));
                 }
             }
         } else if st.conflicted {
             let full_file = canonical_root.join(&st.path);
             if let Some(text) = read_small_utf8_file(&full_file) {
-                working_files.insert(st.path.clone(), text);
+                working_overrides.insert(st.path.clone(), Some(text));
             }
         }
     }
@@ -443,8 +443,8 @@ pub fn inspect_local_repo(repo_path: &str) -> Result<NativeRepoSnapshot, String>
         remotes,
         statuses,
         head_files,
-        index_files,
-        working_files,
+        index_overrides,
+        working_overrides,
     })
 }
 

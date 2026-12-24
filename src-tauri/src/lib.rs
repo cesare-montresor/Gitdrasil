@@ -53,99 +53,135 @@ async fn pick_local_folder(app: tauri::AppHandle) -> Result<Option<String>, Stri
 }
 
 #[tauri::command]
-fn read_local_folder_files(dir_path: String) -> Result<HashMap<String, String>, String> {
-    read_folder_text_files(&dir_path, 60)
+async fn read_local_folder_files(dir_path: String) -> Result<HashMap<String, String>, String> {
+    tokio::task::spawn_blocking(move || read_folder_text_files(&dir_path, 60))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn open_native_git_repo(path: String) -> Result<NativeRepoSnapshot, String> {
-    inspect_local_repo(&path)
+async fn open_native_git_repo(path: String) -> Result<NativeRepoSnapshot, String> {
+    tokio::task::spawn_blocking(move || inspect_local_repo(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn run_native_git_command(
+async fn run_native_git_command(
     path: String,
     args: Vec<String>,
     refresh_snapshot: Option<bool>,
 ) -> Result<NativeGitCommandResult, String> {
-    run_native_git_cli(&path, &args, refresh_snapshot.unwrap_or(true))
+    let refresh = refresh_snapshot.unwrap_or(true);
+    tokio::task::spawn_blocking(move || run_native_git_cli(&path, &args, refresh))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn clone_native_git_repo(
+async fn clone_native_git_repo(
     remote_url: String,
     dest_dir: String,
     shallow: Option<bool>,
     sparse: Option<bool>,
 ) -> Result<NativeRepoSnapshot, String> {
-    clone_native_git_repo_impl(
-        &remote_url,
-        &dest_dir,
-        shallow.unwrap_or(false),
-        sparse.unwrap_or(false),
-    )
+    let is_shallow = shallow.unwrap_or(false);
+    let is_sparse = sparse.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        clone_native_git_repo_impl(&remote_url, &dest_dir, is_shallow, is_sparse)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn init_native_git_repo(
+async fn init_native_git_repo(
     dest_dir: String,
     default_branch: Option<String>,
 ) -> Result<NativeRepoSnapshot, String> {
-    init_native_git_repo_impl(&dest_dir, default_branch.as_deref())
+    tokio::task::spawn_blocking(move || {
+        init_native_git_repo_impl(&dest_dir, default_branch.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn write_native_working_file(
+async fn write_native_working_file(
     path: String,
     rel_path: String,
     content: String,
 ) -> Result<NativeRepoSnapshot, String> {
-    write_native_working_file_impl(&path, &rel_path, &content)
+    tokio::task::spawn_blocking(move || write_native_working_file_impl(&path, &rel_path, &content))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn delete_native_working_file(path: String, rel_path: String) -> Result<NativeRepoSnapshot, String> {
-    delete_native_working_file_impl(&path, &rel_path)
+async fn delete_native_working_file(
+    path: String,
+    rel_path: String,
+) -> Result<NativeRepoSnapshot, String> {
+    tokio::task::spawn_blocking(move || delete_native_working_file_impl(&path, &rel_path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn get_native_commit_changes(
+async fn get_native_commit_changes(
     path: String,
     commit_id: String,
 ) -> Result<Vec<NativeCommitFileChange>, String> {
-    inspect_commit_changes(&path, &commit_id)
+    tokio::task::spawn_blocking(move || inspect_commit_changes(&path, &commit_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn get_native_ref_files(path: String, git_ref: String) -> Result<HashMap<String, String>, String> {
-    inspect_ref_files(&path, &git_ref)
+async fn get_native_ref_files(
+    path: String,
+    git_ref: String,
+) -> Result<HashMap<String, String>, String> {
+    tokio::task::spawn_blocking(move || inspect_ref_files(&path, &git_ref))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn get_native_file_history(
+async fn get_native_file_history(
     path: String,
     file_path: String,
 ) -> Result<Vec<NativeFileHistoryEntry>, String> {
-    inspect_file_history(&path, &file_path)
+    tokio::task::spawn_blocking(move || inspect_file_history(&path, &file_path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn list_local_ssh_keys() -> Result<Vec<LocalSshKeyInfo>, String> {
-    list_local_ssh_keys_impl()
+async fn list_local_ssh_keys() -> Result<Vec<LocalSshKeyInfo>, String> {
+    tokio::task::spawn_blocking(list_local_ssh_keys_impl)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn generate_local_ssh_key(
+async fn generate_local_ssh_key(
     algorithm: String,
     key_name: String,
     comment: String,
 ) -> Result<LocalSshKeyInfo, String> {
-    generate_local_ssh_key_impl(&algorithm, &key_name, &comment)
+    tokio::task::spawn_blocking(move || {
+        generate_local_ssh_key_impl(&algorithm, &key_name, &comment)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn test_ssh_host(host: String, user: String, port: u16) -> Result<SshHostTestResult, String> {
-    test_ssh_host_impl(&host, &user, port)
+async fn test_ssh_host(host: String, user: String, port: u16) -> Result<SshHostTestResult, String> {
+    tokio::task::spawn_blocking(move || test_ssh_host_impl(&host, &user, port))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -59,7 +59,7 @@ interface TopToolbarProps {
   nativeBusy?: boolean;
 }
 
-export const TopToolbar: React.FC<TopToolbarProps> = ({
+export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
   repos,
   activeRepo,
   onSelectRepo,
@@ -564,7 +564,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       )}
     </header>
   );
-};
+});
 
 interface ToolbarButtonProps {
   icon: React.ReactNode;

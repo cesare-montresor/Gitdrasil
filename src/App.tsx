@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import {
   abortMerge,
@@ -86,7 +86,7 @@ import {
   resolveActiveTemplate,
   resolveEffectivePalette,
 } from './lib/themeTemplates';
-import { SettingsTabId, SettingsView } from './components/SettingsView';
+import type { SettingsTabId } from './components/SettingsView';
 import { buildCommitGraph, getHeadCommitId } from './git/graphLayout';
 import {
   createBlankRepo,
@@ -100,13 +100,11 @@ import { RepoSidebar } from './components/RepoSidebar';
 import { CommitGraph } from './components/CommitGraph';
 import { ActiveDiffRequest, RightInspector } from './components/RightInspector';
 import { DiffViewer } from './components/DiffViewer';
-import { FileHistoryView } from './components/FileHistoryView';
 import {
   RepoSnapshotView,
   SnapshotRefTarget,
   formatSnapshotLabel,
 } from './components/RepoSnapshotView';
-import { ConflictResolver } from './components/ConflictResolver';
 import { GitTerminal } from './components/GitTerminal';
 import {
   CommandPaletteModal,
@@ -115,7 +113,26 @@ import {
   PromptModalConfig,
   RepoManagerModal,
 } from './components/Modals';
-import { InteractiveRebaseModal } from './components/InteractiveRebaseModal';
+
+// Code-split heavy secondary views out of the initial JS bundle
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const FileHistoryView = lazy(() =>
+  import('./components/FileHistoryView').then((m) => ({ default: m.FileHistoryView }))
+);
+const ConflictResolver = lazy(() =>
+  import('./components/ConflictResolver').then((m) => ({ default: m.ConflictResolver }))
+);
+const InteractiveRebaseModal = lazy(() =>
+  import('./components/InteractiveRebaseModal').then((m) => ({ default: m.InteractiveRebaseModal }))
+);
+
+const LazyPanelFallback = () => (
+  <div className="flex-1 flex items-center justify-center bg-[var(--surface-canvas)] text-xs text-[var(--text-muted)]">
+    Loading view…
+  </div>
+);
 
 interface ToastState {
   id: number;
@@ -132,17 +149,32 @@ function computeInitials(name: string): string {
 
 export default function App() {
   const isDesktop = useMemo(() => isTauriDesktop(), []);
-  const [settings, setSettings] = useState<UserSettings>(() => loadUserSettings());
-  const [repos, setRepos] = useState<RepoState[]>(() => loadPersistedRepos());
-  const [activeRepoId, setActiveRepoId] = useState<string>(() => {
-    const persisted = loadPersistedRepos();
-    const savedActive = loadUserSettings().rememberTabs ? loadSavedActiveTabId() : null;
-    if (savedActive && persisted.some((r) => r.id === savedActive)) {
-      return savedActive;
-    }
-    return persisted[0]?.id ?? '';
-  });
+  // Load persisted settings & sandbox repos once on initial mount (avoids double JSON.parse)
+  const initialBootRef = useRef<{
+    settings: UserSettings;
+    repos: RepoState[];
+    activeRepoId: string;
+  } | null>(null);
+  if (!initialBootRef.current) {
+    const loadedSettings = loadUserSettings();
+    const loadedRepos = loadPersistedRepos();
+    const savedActive = loadedSettings.rememberTabs ? loadSavedActiveTabId() : null;
+    const initialActive =
+      savedActive && loadedRepos.some((r) => r.id === savedActive)
+        ? savedActive
+        : loadedRepos[0]?.id ?? '';
+    initialBootRef.current = {
+      settings: loadedSettings,
+      repos: loadedRepos,
+      activeRepoId: initialActive,
+    };
+  }
+  const [settings, setSettings] = useState<UserSettings>(() => initialBootRef.current!.settings);
+  const [repos, setRepos] = useState<RepoState[]>(() => initialBootRef.current!.repos);
+  const [activeRepoId, setActiveRepoId] = useState<string>(() => initialBootRef.current!.activeRepoId);
   const [nativeBusy, setNativeBusy] = useState(false);
+  const nativeBusyRef = useRef(false);
+  const lastFocusRefreshRef = useRef(0);
   const [recentRepos, setRecentRepos] = useState<RecentLocalRepo[]>(() => loadRecentLocalRepos());
   const [desktopHomeDir, setDesktopHomeDir] = useState<string>('');
 
@@ -222,20 +254,42 @@ export default function App() {
     saveUserSettings(settings);
   }, [settings]);
 
-  // Persist sandbox repos & remembered native repo tab paths
+  // Debounced persistence for sandbox repos (flushed on page unload so edits are never lost)
+  const latestReposRef = useRef(repos);
+  latestReposRef.current = repos;
+
   useEffect(() => {
     const sandboxOnly = repos.filter((r) => r.sourceMode !== 'native');
-    savePersistedRepos(sandboxOnly);
-    if (settings.rememberTabs) {
-      const nativePaths = repos
-        .filter((r) => r.sourceMode === 'native' && r.localPath)
-        .map((r) => r.localPath!);
-      saveOpenNativeRepoPaths(nativePaths);
-      saveActiveTabId(activeRepoId || '');
-    }
+    const timer = window.setTimeout(() => {
+      savePersistedRepos(sandboxOnly);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [repos]);
+
+  useEffect(() => {
+    const flush = () => {
+      const sandboxOnly = latestReposRef.current.filter((r) => r.sourceMode !== 'native');
+      savePersistedRepos(sandboxOnly);
+    };
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, []);
+
+  // Persist remembered native repo tab paths & active tab ID independently of sandbox serialization
+  useEffect(() => {
+    if (!settings.rememberTabs) return;
+    const nativePaths = repos
+      .filter((r) => r.sourceMode === 'native' && r.localPath)
+      .map((r) => r.localPath!);
+    saveOpenNativeRepoPaths(nativePaths);
+    saveActiveTabId(activeRepoId || '');
   }, [repos, activeRepoId, settings.rememberTabs]);
 
-  // Restore saved local disk repositories automatically on Tauri Desktop startup
+  // Restore saved local disk repositories in parallel on Tauri Desktop startup
   useEffect(() => {
     if (!isDesktop) return;
     let cancelled = false;
@@ -256,25 +310,25 @@ export default function App() {
       const savedPaths = loadSavedNativeRepoPaths();
       if (savedPaths.length === 0) return;
 
+      const settled = await Promise.allSettled(
+        savedPaths.map((p) => openNativeRepoSnapshot(p))
+      );
+      if (cancelled) return;
       const hydrated: RepoState[] = [];
-      for (const p of savedPaths) {
-        try {
-          const snap = await openNativeRepoSnapshot(p);
+      for (const res of settled) {
+        if (res.status === 'fulfilled') {
           hydrated.push(
-            hydrateNativeRepo(snap, null, {
+            hydrateNativeRepo(res.value, null, {
               name: info?.gitUserName,
               email: info?.gitUserEmail,
             })
           );
-        } catch {
-          // skip moved/deleted repos gracefully
         }
       }
-      if (cancelled || hydrated.length === 0) return;
+      if (hydrated.length === 0) return;
       setRepos((prev) => {
         const existingIds = new Set(prev.map((r) => r.id));
-        const merged = [...hydrated.filter((h) => !existingIds.has(h.id)), ...prev];
-        return merged;
+        return [...hydrated.filter((h) => !existingIds.has(h.id)), ...prev];
       });
       const savedActive = loadSavedActiveTabId();
       if (savedActive && hydrated.some((h) => h.id === savedActive)) {
@@ -289,27 +343,28 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop]);
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const updateSettings = useCallback((patch: Partial<UserSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      if (patch.gitUserName !== undefined || patch.gitUserEmail !== undefined) {
-        const name = next.gitUserName.trim() || 'Gitdrasil User';
-        const email = next.gitUserEmail.trim() || 'user@gitdrasil.dev';
-        const initials = computeInitials(name);
-        setRepos((currRepos) =>
-          currRepos.map((r) => ({
-            ...r,
-            currentUser: {
-              ...r.currentUser,
-              name,
-              email,
-              initials,
-            },
-          }))
-        );
-      }
-      return next;
-    });
+    const merged = { ...settingsRef.current, ...patch };
+    setSettings((prev) => ({ ...prev, ...patch }));
+    if (patch.gitUserName !== undefined || patch.gitUserEmail !== undefined) {
+      const name = merged.gitUserName.trim() || 'Gitdrasil User';
+      const email = merged.gitUserEmail.trim() || 'user@gitdrasil.dev';
+      const initials = computeInitials(name);
+      setRepos((currRepos) =>
+        currRepos.map((r) => ({
+          ...r,
+          currentUser: {
+            ...r.currentUser,
+            name,
+            email,
+            initials,
+          },
+        }))
+      );
+    }
   }, []);
 
   const openSettings = useCallback(
@@ -442,11 +497,13 @@ export default function App() {
     [activeRepo]
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const { rows, maxLanes } = useMemo(
     () =>
       activeRepo
         ? buildCommitGraph(activeRepo, {
-            searchQuery,
+            searchQuery: deferredSearchQuery,
             soloBranches,
             hiddenBranches,
             hasWipChanges: workingChanges.hasAnyChanges,
@@ -455,7 +512,7 @@ export default function App() {
         : { rows: [], maxLanes: 1 },
     [
       activeRepo,
-      searchQuery,
+      deferredSearchQuery,
       soloBranches,
       hiddenBranches,
       workingChanges.hasAnyChanges,
@@ -512,6 +569,7 @@ export default function App() {
       silent = false
     ): Promise<boolean> => {
       if (!targetRepo || targetRepo.sourceMode !== 'native' || !targetRepo.localPath) return false;
+      nativeBusyRef.current = true;
       setNativeBusy(true);
       try {
         const res = await runNativeGitCommand(targetRepo.localPath, args, true);
@@ -544,6 +602,7 @@ export default function App() {
         if (!silent) showToast(msg, false);
         return false;
       } finally {
+        nativeBusyRef.current = false;
         setNativeBusy(false);
       }
     },
@@ -555,6 +614,7 @@ export default function App() {
       const target = repos.find((r) => r.id === id);
       if (!target) return;
       if (target.sourceMode === 'native' && target.localPath) {
+        nativeBusyRef.current = true;
         setNativeBusy(true);
         try {
           const snap = await openNativeRepoSnapshot(target.localPath);
@@ -569,6 +629,7 @@ export default function App() {
             showToast(err instanceof Error ? err.message : 'Unable to reload repository.', false);
           }
         } finally {
+          nativeBusyRef.current = false;
           setNativeBusy(false);
         }
       } else {
@@ -580,10 +641,13 @@ export default function App() {
     [repos, settings.gitUserEmail, settings.gitUserName, showToast]
   );
 
-  // Auto-refresh active native repository when window regains focus (external editor/terminal edits)
+  // Throttled auto-refresh of active native repository when window regains focus
   useEffect(() => {
     if (!isDesktop || !activeRepo || activeRepo.sourceMode !== 'native' || !activeRepo.localPath) return;
     const onFocus = () => {
+      const now = Date.now();
+      if (nativeBusyRef.current || now - lastFocusRefreshRef.current < 2000) return;
+      lastFocusRefreshRef.current = now;
       refreshRepoById(activeRepo.id, true);
     };
     window.addEventListener('focus', onFocus);
@@ -1494,24 +1558,26 @@ export default function App() {
       {/* Full-Viewport Preferences View OR Welcome New Tab OR Main 3-Pane Git Workbench */}
       {settingsView.open ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <SettingsView
-            key={`${settingsView.tab}-${settingsView.integrationSubTab ?? ''}`}
-            initialTab={settingsView.tab}
-            initialIntegrationSubTab={settingsView.integrationSubTab}
-            activeRepoName={activeRepo?.name ?? 'No repository open'}
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            onResetSettings={() => {
-              updateSettings(DEFAULT_SETTINGS);
-              showToast('Restored default preferences');
-            }}
-            onClonedRepo={(newRepo) => {
-              setRepos((prev) => [...prev, newRepo]);
-              handleSelectRepo(newRepo.id);
-            }}
-            onNotify={showToast}
-            onExit={() => setSettingsView((prev) => ({ ...prev, open: false }))}
-          />
+          <Suspense fallback={<LazyPanelFallback />}>
+            <SettingsView
+              key={`${settingsView.tab}-${settingsView.integrationSubTab ?? ''}`}
+              initialTab={settingsView.tab}
+              initialIntegrationSubTab={settingsView.integrationSubTab}
+              activeRepoName={activeRepo?.name ?? 'No repository open'}
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onResetSettings={() => {
+                updateSettings(DEFAULT_SETTINGS);
+                showToast('Restored default preferences');
+              }}
+              onClonedRepo={(newRepo) => {
+                setRepos((prev) => [...prev, newRepo]);
+                handleSelectRepo(newRepo.id);
+              }}
+              onNotify={showToast}
+              onExit={() => setSettingsView((prev) => ({ ...prev, open: false }))}
+            />
+          </Suspense>
         </div>
       ) : !activeRepo ? (
         <WelcomeView
@@ -1600,66 +1666,70 @@ export default function App() {
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <div className="flex-1 flex min-h-0 overflow-hidden">
               {conflictViewPath && activeRepo.mergeState?.inProgress ? (
-                <ConflictResolver
-                  mergeState={activeRepo.mergeState}
-                  activePath={conflictViewPath}
-                  aiBackend={settings.aiBackend}
-                  defaultShowBase={settings.showBaseInThreeWay}
-                  codeFontSize={settings.diffFontSize}
-                  onSelectPath={(p) => setConflictViewPath(p)}
-                  onChooseBlock={(path, blockId, choice) =>
-                    updateActiveRepo(updateConflictBlockChoice(activeRepo, path, blockId, choice))
-                  }
-                  onChooseAllBlocks={(path, choice) =>
-                    updateActiveRepo(updateAllConflictBlocksChoice(activeRepo, path, choice))
-                  }
-                  onEditOutput={(path, content) =>
-                    updateActiveRepo(updateConflictManualText(activeRepo, path, content))
-                  }
-                  onMarkResolved={(path) => applyResult(markConflictResolved(activeRepo, path))}
-                  onCompleteMerge={() => {
-                    const summary = `Merge branch '${activeRepo.mergeState!.sourceBranch}' into ${activeRepo.mergeState!.targetBranch}`;
-                    applyResult(createCommit(activeRepo, summary, '', { amend: false, autoStage: false }));
-                    setConflictViewPath(null);
-                  }}
-                  onAbortMerge={doAbortMerge}
-                  onClose={() => setConflictViewPath(null)}
-                />
+                <Suspense fallback={<LazyPanelFallback />}>
+                  <ConflictResolver
+                    mergeState={activeRepo.mergeState}
+                    activePath={conflictViewPath}
+                    aiBackend={settings.aiBackend}
+                    defaultShowBase={settings.showBaseInThreeWay}
+                    codeFontSize={settings.diffFontSize}
+                    onSelectPath={(p) => setConflictViewPath(p)}
+                    onChooseBlock={(path, blockId, choice) =>
+                      updateActiveRepo(updateConflictBlockChoice(activeRepo, path, blockId, choice))
+                    }
+                    onChooseAllBlocks={(path, choice) =>
+                      updateActiveRepo(updateAllConflictBlocksChoice(activeRepo, path, choice))
+                    }
+                    onEditOutput={(path, content) =>
+                      updateActiveRepo(updateConflictManualText(activeRepo, path, content))
+                    }
+                    onMarkResolved={(path) => applyResult(markConflictResolved(activeRepo, path))}
+                    onCompleteMerge={() => {
+                      const summary = `Merge branch '${activeRepo.mergeState!.sourceBranch}' into ${activeRepo.mergeState!.targetBranch}`;
+                      applyResult(createCommit(activeRepo, summary, '', { amend: false, autoStage: false }));
+                      setConflictViewPath(null);
+                    }}
+                    onAbortMerge={doAbortMerge}
+                    onClose={() => setConflictViewPath(null)}
+                  />
+                </Suspense>
               ) : fileHistoryState ? (
-                <FileHistoryView
-                  repo={activeRepo}
-                  filePath={fileHistoryState.path}
-                  initialCommitId={fileHistoryState.commitId ?? null}
-                  backToSnapshotLabel={
-                    fileHistoryState.returnToSnapshot
-                      ? `Snapshot: ${formatSnapshotLabel(activeRepo, fileHistoryState.returnToSnapshot)}`
-                      : null
-                  }
-                  aiBackend={settings.aiBackend}
-                  diffFontSize={settings.diffFontSize}
-                  diffLineWrap={settings.diffLineWrap}
-                  dateFormat={settings.dateFormat}
-                  onChangeFile={(p) =>
-                    setFileHistoryState((prev) => (prev ? { ...prev, path: p } : { path: p }))
-                  }
-                  onSelectCommitInGraph={(sha) => handleSelectRow(sha)}
-                  onRestoreVersion={(p, content, shortSha) => {
-                    void doWriteWorkingFile(p, content, false);
-                    setSelectedRowId('__WIP__');
-                    showToast(`Restored '${p}' to commit ${shortSha} in working tree`);
-                  }}
-                  onNotify={showToast}
-                  onBackToSnapshot={
-                    fileHistoryState.returnToSnapshot
-                      ? () => {
-                          const snap = fileHistoryState.returnToSnapshot!;
-                          setFileHistoryState(null);
-                          setSnapshotTarget(snap);
-                        }
-                      : undefined
-                  }
-                  onClose={() => setFileHistoryState(null)}
-                />
+                <Suspense fallback={<LazyPanelFallback />}>
+                  <FileHistoryView
+                    repo={activeRepo}
+                    filePath={fileHistoryState.path}
+                    initialCommitId={fileHistoryState.commitId ?? null}
+                    backToSnapshotLabel={
+                      fileHistoryState.returnToSnapshot
+                        ? `Snapshot: ${formatSnapshotLabel(activeRepo, fileHistoryState.returnToSnapshot)}`
+                        : null
+                    }
+                    aiBackend={settings.aiBackend}
+                    diffFontSize={settings.diffFontSize}
+                    diffLineWrap={settings.diffLineWrap}
+                    dateFormat={settings.dateFormat}
+                    onChangeFile={(p) =>
+                      setFileHistoryState((prev) => (prev ? { ...prev, path: p } : { path: p }))
+                    }
+                    onSelectCommitInGraph={(sha) => handleSelectRow(sha)}
+                    onRestoreVersion={(p, content, shortSha) => {
+                      void doWriteWorkingFile(p, content, false);
+                      setSelectedRowId('__WIP__');
+                      showToast(`Restored '${p}' to commit ${shortSha} in working tree`);
+                    }}
+                    onNotify={showToast}
+                    onBackToSnapshot={
+                      fileHistoryState.returnToSnapshot
+                        ? () => {
+                            const snap = fileHistoryState.returnToSnapshot!;
+                            setFileHistoryState(null);
+                            setSnapshotTarget(snap);
+                          }
+                        : undefined
+                    }
+                    onClose={() => setFileHistoryState(null)}
+                  />
+                </Suspense>
               ) : snapshotTarget ? (
                 <RepoSnapshotView
                   repo={activeRepo}
@@ -1973,16 +2043,18 @@ export default function App() {
       />
 
       {activeRepo && rebaseBaseCommitId && activeRepo.commits[rebaseBaseCommitId] && (
-        <InteractiveRebaseModal
-          baseCommit={activeRepo.commits[rebaseBaseCommitId]}
-          commits={getLinearChildrenOfCommit(activeRepo, rebaseBaseCommitId)}
-          branchLabel={activeRepo.head.type === 'branch' ? activeRepo.head.ref : 'HEAD'}
-          onExecute={(plan: InteractiveRebaseItem[]) => {
-            const ok = applyResult(interactiveRebase(activeRepo, rebaseBaseCommitId, plan));
-            if (ok) setRebaseBaseCommitId(null);
-          }}
-          onClose={() => setRebaseBaseCommitId(null)}
-        />
+        <Suspense fallback={null}>
+          <InteractiveRebaseModal
+            baseCommit={activeRepo.commits[rebaseBaseCommitId]}
+            commits={getLinearChildrenOfCommit(activeRepo, rebaseBaseCommitId)}
+            branchLabel={activeRepo.head.type === 'branch' ? activeRepo.head.ref : 'HEAD'}
+            onExecute={(plan: InteractiveRebaseItem[]) => {
+              const ok = applyResult(interactiveRebase(activeRepo, rebaseBaseCommitId, plan));
+              if (ok) setRebaseBaseCommitId(null);
+            }}
+            onClose={() => setRebaseBaseCommitId(null)}
+          />
+        </Suspense>
       )}
 
       {/* Non-blocking Action Feedback Toast */}
