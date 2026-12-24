@@ -60,7 +60,7 @@ type SidebarContextMenuState =
   | { kind: 'stash'; x: number; y: number; stashId: string; stashLabel: string }
   | { kind: 'pr'; x: number; y: number; prId: number; sourceBranch: string };
 
-export const RepoSidebar: React.FC<RepoSidebarProps> = ({
+export const RepoSidebar: React.FC<RepoSidebarProps> = React.memo(({
   repo,
   soloBranches,
   hiddenBranches,
@@ -1021,7 +1021,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
       )}
     </aside>
   );
-};
+});
 
 interface MenuItemProps {
   label: string;

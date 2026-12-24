@@ -92,7 +92,7 @@ function StatusGlyph({ status }: { status: FileStatus }) {
   return <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 w-3.5 text-center shrink-0">M</span>;
 }
 
-export const RightInspector: React.FC<RightInspectorProps> = ({
+export const RightInspector: React.FC<RightInspectorProps> = React.memo(({
   repo,
   selectedId,
   selectedStashId,
@@ -1211,7 +1211,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       </form>
     </aside>
   );
-};
+});
 
 interface FileChangeRowProps {
   change: FileChange;

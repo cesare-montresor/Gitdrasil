@@ -90,7 +90,10 @@ interface DropPromptState {
   targetBranch: string;
 }
 
-export const CommitGraph: React.FC<CommitGraphProps> = ({
+const VIRTUALIZE_THRESHOLD = 60;
+const VIRTUAL_OVERSCAN = 16;
+
+export const CommitGraph: React.FC<CommitGraphProps> = React.memo(({
   repo,
   rows,
   maxLanes,
@@ -126,7 +129,42 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   const [resetSubmenuOpen, setResetSubmenuOpen] = useState(false);
   const [dragOverRowId, setDragOverRowId] = useState<string | null>(null);
   const [dropPrompt, setDropPrompt] = useState<DropPromptState | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(900);
   const containerRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (rows.length <= VIRTUALIZE_THRESHOLD) return;
+    const nextTop = e.currentTarget.scrollTop;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setScrollTop(nextTop);
+    });
+  };
 
   useEffect(() => {
     const close = () => {
@@ -211,8 +249,12 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
         <div className={`${dateFormat === 'iso' ? 'w-32' : 'w-20'} shrink-0 text-right`}>Date</div>
       </div>
 
-      {/* Scrollable Commit Rows */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden">
+      {/* Scrollable Commit Rows (virtualized for large histories) */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto overflow-x-hidden"
+      >
         {rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-56 text-center px-6">
             <GitCommitHorizontal className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2" />
@@ -223,12 +265,26 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
               Clear your search filter or reset branch visibility in the left sidebar.
             </p>
           </div>
-        ) : (
-          rows.map((row) => {
-            const isSelected = selectedId === row.id;
-            const isDragOver = dragOverRowId === row.id;
-            const cx = GRAPH_PAD_X + row.lane * LANE_SPACING;
-            const cy = rowHeight / 2;
+        ) : (() => {
+          const useVirtual = rows.length > VIRTUALIZE_THRESHOLD;
+          const startIdx = useVirtual
+            ? Math.max(0, Math.floor(scrollTop / rowHeight) - VIRTUAL_OVERSCAN)
+            : 0;
+          const visibleCount = useVirtual
+            ? Math.ceil(viewportHeight / rowHeight) + VIRTUAL_OVERSCAN * 2
+            : rows.length;
+          const endIdx = useVirtual ? Math.min(rows.length, startIdx + visibleCount) : rows.length;
+          const padTop = useVirtual ? startIdx * rowHeight : 0;
+          const padBottom = useVirtual ? Math.max(0, (rows.length - endIdx) * rowHeight) : 0;
+          const visibleRows = useVirtual ? rows.slice(startIdx, endIdx) : rows;
+
+          return (
+            <div style={useVirtual ? { paddingTop: padTop, paddingBottom: padBottom } : undefined}>
+              {visibleRows.map((row) => {
+                const isSelected = selectedId === row.id;
+                const isDragOver = dragOverRowId === row.id;
+                const cx = GRAPH_PAD_X + row.lane * LANE_SPACING;
+                const cy = rowHeight / 2;
 
             return (
               <div
@@ -511,8 +567,10 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                 </div>
               </div>
             );
-          })
-        )}
+          })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Right-Click Context Menu */}
@@ -823,7 +881,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
       )}
     </div>
   );
-};
+});
 
 interface ContextItemProps {
   icon: React.ReactNode;

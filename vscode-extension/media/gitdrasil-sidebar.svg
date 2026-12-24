@@ -1,14 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-  <!-- Gitdrasil World-Tree Git DAG Icon (monochrome currentColor for VS Code Activity Bar) -->
-  <path
-    d="M12 21V9.5M12 14.5C12 12 9.5 11.2 7 9.5M12 12.2C12 9.8 14.8 9.2 17 7.5M12 18.5C9.5 18.8 7.5 19.7 6 21M12 18.5C14.5 18.8 16.5 19.7 18 21"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <circle cx="12" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.8" />
-  <circle cx="6.2" cy="8.2" r="2" stroke="currentColor" stroke-width="1.8" />
-  <circle cx="17.8" cy="6.6" r="2" stroke="currentColor" stroke-width="1.8" />
-  <circle cx="12" cy="14.5" r="1.4" fill="currentColor" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <g>
+    <g stroke="currentColor" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 256 231 V 78" />
+      <path d="M 240.5 236 V 206 Q 240.5 193 230 185 L 155 133" />
+      <path d="M 271.5 236 V 206 Q 271.5 193 282 185 L 357 133" />
+      <path d="M 233 245 L 206 225 Q 197 220 186 220 H 114.5" />
+      <path d="M 279 245 L 306 225 Q 315 220 326 220 H 397.5" />
+      <path d="M 256 281 V 431.5" />
+      <path d="M 240.5 276 V 344 Q 240.5 356 232 365 L 194 401" />
+      <path d="M 271.5 276 V 344 Q 271.5 356 280 365 L 318 401" />
+      <circle cx="256" cy="256" r="24.5" />
+      <circle cx="256" cy="56" r="22.5" />
+      <circle cx="137" cy="120" r="22.5" />
+      <circle cx="375" cy="120" r="22.5" />
+      <circle cx="92" cy="220" r="22.5" />
+      <circle cx="420" cy="220" r="22.5" />
+      <circle cx="256" cy="454" r="22.5" />
+      <circle cx="178" cy="417" r="22.5" />
+      <circle cx="334" cy="417" r="22.5" />
+    </g>
+  </g>
 </svg>

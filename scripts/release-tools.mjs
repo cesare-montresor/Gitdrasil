@@ -217,7 +217,7 @@ pkgrel=1
 pkgdesc="Open-source cross-platform visual Git client"
 arch=('x86_64' 'aarch64')
 url="https://github.com/${repoSlug}"
-license=('MIT')
+license=('MPL-2.0')
 depends=('gtk3' 'webkit2gtk-4.1' 'openssl')
 provides=('gitdrasil')
 conflicts=('gitdrasil')
@@ -367,6 +367,24 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, '.nojekyll'), '', 'utf8');
 
+  // Copy favicons and app icons into GitHub Pages root
+  const iconCopies = [
+    ['public/favicon.svg', 'favicon.svg'],
+    ['public/logo-dark.svg', 'logo-dark.svg'],
+    ['public/logo-light.svg', 'logo-light.svg'],
+    ['public/favicon.ico', 'favicon.ico'],
+    ['public/favicon-32x32.png', 'favicon-32x32.png'],
+    ['public/apple-touch-icon.png', 'apple-touch-icon.png'],
+    ['src-tauri/icons/128x128.png', 'icon-128.png'],
+    ['src-tauri/icons/icon.png', 'icon-512.png'],
+  ];
+  for (const [srcRel, destName] of iconCopies) {
+    const srcAbs = path.join(ROOT, srcRel);
+    if (fs.existsSync(srcAbs)) {
+      fs.copyFileSync(srcAbs, path.join(outDir, destName));
+    }
+  }
+
   const screenshots = copyScreenshots(outDir);
 
   let hasWebDemo = false;
@@ -469,16 +487,27 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
       align-items: center;
       justify-content: space-between;
       gap: 32px;
-      height: 64px;
+      height: 76px;
     }
     .brand {
-      font-size: 18px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
       color: var(--text);
       white-space: nowrap;
       flex-shrink: 0;
     }
+    .brand img {
+      width: 40px;
+      height: 40px;
+      display: block;
+    }
+    .brand .brand-logo-light { display: none; }
+    html[data-theme="light"] .brand .brand-logo-dark { display: none; }
+    html[data-theme="light"] .brand .brand-logo-light { display: block; }
     .brand:hover { text-decoration: none; }
     .nav-links {
       display: flex;
@@ -684,35 +713,121 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     /* Downloads Grid */
     .dl-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 18px;
     }
     .dl-card {
+      min-width: 0;
+      overflow: hidden;
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       background: var(--surface);
-      padding: 18px;
+      padding: 20px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 14px;
     }
-    .dl-card.recommended { border-color: var(--accent); }
-    .dl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-    .dl-top h3 { margin: 0; font-size: 15.5px; }
-    .dl-fmt { font-size: 12px; color: var(--accent); white-space: nowrap; }
-    .dl-arch { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-    .dl-cmd {
+    .dl-card.recommended {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
+    }
+    .dl-head { min-width: 0; }
+    .dl-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .dl-top h3 {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .dl-fmt {
       font-size: 11.5px;
+      font-weight: 600;
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+      padding: 2px 8px;
+      border-radius: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .dl-arch {
+      font-size: 13px;
       color: var(--muted);
+      margin-top: 4px;
+    }
+    .dl-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dl-cmd-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       background: var(--surface-alt);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 10px;
+      border-radius: 7px;
+      padding: 6px 8px 6px 10px;
+      min-width: 0;
+    }
+    .dl-cmd {
+      flex: 1;
+      min-width: 0;
+      font-size: 11.5px;
+      color: var(--muted);
       overflow-x: auto;
       white-space: nowrap;
+      scrollbar-width: none;
     }
-    .dl-sha { font-size: 11px; color: var(--muted); }
+    .dl-cmd::-webkit-scrollbar { display: none; }
+    .dl-copy {
+      flex-shrink: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 3px 7px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color 140ms ease, border-color 140ms ease;
+    }
+    .dl-copy:hover { color: var(--text); border-color: var(--accent); }
+    .dl-file {
+      font-size: 11.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dl-sha {
+      font-size: 11px;
+      color: var(--muted);
+      opacity: 0.8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dl-btn {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 10px 14px;
+      font-size: 13.5px;
+    }
 
     /* Docs layout */
     .docs-layout {
@@ -826,10 +941,16 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     }
   `;
 
+  const headIconsHtml = `  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=0.3.2" />
+  <link rel="icon" type="image/png" sizes="128x128" href="./icon-128.png?v=0.3.2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=0.3.2" />
+  <link rel="icon" href="./favicon.ico?v=0.3.2" sizes="any" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=0.3.2" />`;
+
   const renderTopbar = (active) => `
     <header class="topbar">
       <div class="container topbar-inner">
-        <a href="./index.html" class="brand">Gitdrasil</a>
+        <a href="./index.html" class="brand"><img src="./logo-dark.svg?v=0.3.2" class="brand-logo-dark" alt="" width="40" height="40" /><img src="./logo-light.svg?v=0.3.2" class="brand-logo-light" alt="" width="40" height="40" /><span>Gitdrasil</span></a>
         <nav class="nav-links" aria-label="Primary">
           <a href="./index.html#screenshots" class="${active === 'home' ? 'active' : ''}">Screenshots</a>
           <a href="./index.html#demo">Web Demo</a>
@@ -845,7 +966,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   const renderFooter = () => `
     <footer>
       <div class="container footer-inner">
-        <div>Gitdrasil ${escapeHtml(tag)} · Open-source MIT License · Built with React, TypeScript, Tauri v2 &amp; Rust</div>
+        <div>Gitdrasil ${escapeHtml(tag)} · Open-source MPL-2.0 · Free for private &amp; public repositories · Built with React, TypeScript, Tauri v2 &amp; Rust</div>
         <div class="footer-links">
           <a href="./index.html">Home</a>
           ${hasWebDemo ? '<a href="./demo/">Live Web Demo</a>' : ''}
@@ -893,20 +1014,28 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     .join('\n');
 
   const downloadsHtml = downloads
-    .map(
-      (d) => `<article class="dl-card" data-os="${escapeHtml(d.os)}">
-        <div>
+    .map((d) => {
+      const extMatch = d.file.match(/(\.[A-Za-z0-9]+)$/);
+      const shortExt = extMatch ? extMatch[1] : d.format.split(/\s+/)[0];
+      return `<article class="dl-card" data-os="${escapeHtml(d.os)}">
+        <div class="dl-head">
           <div class="dl-top">
-            <h3>${escapeHtml(d.label)}</h3>
+            <h3 title="${escapeHtml(d.label)}">${escapeHtml(d.label)}</h3>
             <span class="dl-fmt mono">${escapeHtml(d.format)}</span>
           </div>
           <div class="dl-arch">${escapeHtml(d.arch)}</div>
         </div>
-        <div class="dl-cmd mono" title="${escapeHtml(d.cmd)}">${escapeHtml(d.cmd)}</div>
-        ${d.sha256 ? `<div class="dl-sha mono">SHA-256: ${escapeHtml(d.sha256.slice(0, 20))}…</div>` : ''}
-        <a class="btn-primary" href="${escapeHtml(d.url)}">Download ${escapeHtml(d.file)}</a>
-      </article>`
-    )
+        <div class="dl-meta">
+          <div class="dl-cmd-row">
+            <code class="dl-cmd mono" title="${escapeHtml(d.cmd)}">${escapeHtml(d.cmd)}</code>
+            <button type="button" class="dl-copy" data-copy="${escapeHtml(d.cmd)}" aria-label="Copy install command">Copy</button>
+          </div>
+          <div class="dl-file mono" title="${escapeHtml(d.file)}">${escapeHtml(d.file)}</div>
+          ${d.sha256 ? `<div class="dl-sha mono" title="SHA-256: ${escapeHtml(d.sha256)}">SHA-256: ${escapeHtml(d.sha256.slice(0, 20))}…</div>` : ''}
+        </div>
+        <a class="btn-primary dl-btn" href="${escapeHtml(d.url)}" title="Download ${escapeHtml(d.file)}">Download ${escapeHtml(shortExt)}</a>
+      </article>`;
+    })
     .join('\n');
 
   // 1. General Project Homepage (index.html)
@@ -915,8 +1044,9 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Gitdrasil ${escapeHtml(tag)} — Open-Source Visual Git Client</title>
-  <meta name="description" content="Open-source cross-platform visual Git client with multi-lane commit graph, 3-way merge editor, repository snapshot browser, single-file history summaries, and VS Code sidebar extension." />
+  <title>Gitdrasil ${escapeHtml(tag)} — Open-Source Visual Git Client (Free for Private Repos)</title>
+  <meta name="description" content="Open-source MPL-2.0 visual Git client — 100% free for private, commercial, and self-hosted repositories. Multi-lane commit graph, 3-way merge editor, repository snapshot browser, single-file history, and VS Code extension." />
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>
@@ -928,14 +1058,17 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
         <div class="meta-line">
           <span class="mono">${escapeHtml(tag)}</span>
           <span aria-hidden="true">·</span>
-          <span>Open-source MIT</span>
+          <span>Open-source MPL-2.0</span>
           <span aria-hidden="true">·</span>
-          <span>macOS, Windows, Linux, VS Code &amp; Browser Demo</span>
+          <strong style="color:var(--accent);">Free for private &amp; public repos</strong>
+          <span aria-hidden="true">·</span>
+          <span>Windows, Linux, macOS, VS Code &amp; Browser Demo</span>
         </div>
         <h1>Visual Git for branches, history, and merges.</h1>
         <p class="hero-sub">
           Gitdrasil combines a multi-lane commit graph, 3-way merge conflict editor, repository snapshot preview,
-          and summarized single-file Git history in a fast desktop client and client-only browser sandbox.
+          and summarized single-file Git history in a fast desktop client and client-only browser sandbox —
+          <strong style="color:var(--text);">100% free for private, commercial, and self-hosted repositories</strong> with no accounts, paywalls, or seat limits.
         </p>
         <div class="hero-actions">
           ${
@@ -1024,9 +1157,10 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
           <div class="compare-card">
             <h3>Native Desktop App (Tauri v2 + Rust) &amp; VS Code Extension</h3>
             <ul>
+              <li><strong style="color:var(--text);">Free for private &amp; commercial repos</strong> — full MPL-2.0 open source with no Pro paywall, no forced account, and no seat limits.</li>
               <li>Operates directly on real local Git repositories via libgit2 and native OS filesystem dialogs.</li>
               <li>Stores OAuth2 tokens and SSH keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service.</li>
-              <li>Ships as signed-ready .dmg, .exe, .msi, .deb, .rpm, .AppImage, .flatpak, and .vsix packages.</li>
+              <li>Ships as signed-ready .exe, .msi, .deb, .rpm, .AppImage, .flatpak, .dmg, and .vsix packages.</li>
             </ul>
           </div>
         </div>
@@ -1038,7 +1172,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
         <div class="section-head">
           <div>
             <h2>Download Gitdrasil ${escapeHtml(tag)}</h2>
-            <p>Built automatically on every push to the <code class="mono">release</code> branch with verified SHA-256 checksums.</p>
+            <p>100% free for private, personal, and commercial repositories. Built automatically on the <code class="mono">release</code> branch with verified SHA-256 checksums.</p>
           </div>
           <div style="display:flex;gap:16px;font-size:13.5px;">
             <a href="${escapeHtml(baseUrl)}/SHA256SUMS.txt" class="mono">SHA256SUMS.txt</a>
@@ -1092,6 +1226,18 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
         });
       }
 
+      // Copy install command buttons
+      document.querySelectorAll('.dl-copy[data-copy]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy') || '';
+          if (!text || !navigator.clipboard) return;
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = 'Copied';
+            setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+          });
+        });
+      });
+
       // On-demand inline web demo loader
       function mountDemo() {
         var stage = document.getElementById('demo-stage');
@@ -1135,6 +1281,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Documentation — Gitdrasil ${escapeHtml(tag)}</title>
   <meta name="description" content="Installation guides, Git provider setup, workflows, VS Code extension, and release-branch automation docs for Gitdrasil ${escapeHtml(tag)}." />
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>
@@ -1154,7 +1301,8 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     <article class="prose">
       <h1>Gitdrasil Documentation</h1>
       <p>
-        Complete user and maintainer guide for <strong>Gitdrasil ${escapeHtml(tag)}</strong>.
+        Complete user and maintainer guide for <strong>Gitdrasil ${escapeHtml(tag)}</strong> —
+        licensed under <strong>MPL-2.0</strong> and <strong>100% free for private, commercial, and self-hosted repositories</strong>.
         This documentation, the live <a href="./demo/">client-side web demo</a>, and the <a href="./changelog.html">changelog</a>
         are rebuilt and published automatically whenever a new version lands on the <code>release</code> branch.
       </p>
@@ -1244,6 +1392,7 @@ git push origin release</code></pre>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Changelog — Gitdrasil ${escapeHtml(tag)}</title>
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>

@@ -8,6 +8,7 @@ import {
 import { getCommitAncestors, getHeadCommitId, LANE_COLORS } from './graphLayout';
 import {
   FileChange,
+  FileDiff,
   FileStatus,
   GitAuthor,
   GitCommit,
@@ -42,26 +43,59 @@ export function generateSha(seed: string): string {
   return parts.join('').slice(0, 40);
 }
 
+function cloneRecordEntries<T extends object>(rec: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const key of Object.keys(rec)) {
+    out[key] = { ...rec[key] };
+  }
+  return out;
+}
+
+/**
+ * Captures a lightweight structural-sharing snapshot of repo state.
+ * Immutable GitCommit objects and JS file-content strings are shared by reference
+ * instead of deep-cloned via structuredClone, dramatically reducing RAM and GC churn.
+ */
 export function extractSnapshot(repo: RepoState): RepoSnapshot {
-  return structuredClone({
-    commits: repo.commits,
-    branches: repo.branches,
-    remoteBranches: repo.remoteBranches,
-    tags: repo.tags,
-    stashes: repo.stashes,
-    pullRequests: repo.pullRequests,
-    head: repo.head,
-    workingTree: repo.workingTree,
-    stagingIndex: repo.stagingIndex,
-    mergeState: repo.mergeState,
-  });
+  return {
+    commits: { ...repo.commits },
+    branches: cloneRecordEntries(repo.branches),
+    remoteBranches: cloneRecordEntries(repo.remoteBranches),
+    tags: cloneRecordEntries(repo.tags),
+    stashes: repo.stashes.map((s) => ({ ...s })),
+    pullRequests: repo.pullRequests.map((pr) => ({ ...pr })),
+    head: { ...repo.head },
+    workingTree: { ...repo.workingTree },
+    stagingIndex: { ...repo.stagingIndex },
+    mergeState: repo.mergeState ? structuredClone(repo.mergeState) : null,
+  };
+}
+
+function hydrateSnapshot(snap: RepoSnapshot): RepoSnapshot {
+  return {
+    commits: { ...snap.commits },
+    branches: cloneRecordEntries(snap.branches),
+    remoteBranches: cloneRecordEntries(snap.remoteBranches),
+    tags: cloneRecordEntries(snap.tags),
+    stashes: snap.stashes.map((s) => ({ ...s })),
+    pullRequests: snap.pullRequests.map((pr) => ({ ...pr })),
+    head: { ...snap.head },
+    workingTree: { ...snap.workingTree },
+    stagingIndex: { ...snap.stagingIndex },
+    mergeState: snap.mergeState ? structuredClone(snap.mergeState) : null,
+  };
 }
 
 function withUndo(repo: RepoState, label: string, mutate: (next: RepoState) => void): RepoState {
   const prevSnap = extractSnapshot(repo);
-  const next: RepoState = structuredClone(repo);
-  next.undoStack = [...repo.undoStack.slice(-29), { label, snapshot: prevSnap }];
-  next.redoStack = [];
+  const next: RepoState = {
+    ...repo,
+    ...hydrateSnapshot(prevSnap),
+    pendingRemoteCommits: repo.pendingRemoteCommits,
+    pendingRemoteRefs: { ...repo.pendingRemoteRefs },
+    undoStack: [...repo.undoStack.slice(-29), { label, snapshot: prevSnap }],
+    redoStack: [],
+  };
   mutate(next);
   return next;
 }
@@ -74,7 +108,7 @@ export function undoAction(repo: RepoState): GitActionResult {
   const currentSnap = extractSnapshot(repo);
   const next: RepoState = {
     ...repo,
-    ...structuredClone(last.snapshot),
+    ...hydrateSnapshot(last.snapshot),
     undoStack: repo.undoStack.slice(0, -1),
     redoStack: [...repo.redoStack, { label: last.label, snapshot: currentSnap }],
   };
@@ -89,7 +123,7 @@ export function redoAction(repo: RepoState): GitActionResult {
   const currentSnap = extractSnapshot(repo);
   const next: RepoState = {
     ...repo,
-    ...structuredClone(last.snapshot),
+    ...hydrateSnapshot(last.snapshot),
     redoStack: repo.redoStack.slice(0, -1),
     undoStack: [...repo.undoStack, { label: last.label, snapshot: currentSnap }],
   };
@@ -158,22 +192,22 @@ export interface FileHistoryReport {
   lastModifiedAt: number | null;
 }
 
-function extractChangedSymbols(oldContent: string, newContent: string, status: FileStatus): string[] {
-  const diff = computeFileDiff('', oldContent, newContent, status, 0);
+const SYMBOL_PATTERNS = [
+  /(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)/,
+  /(?:export\s+)?(?:interface|type|class|enum)\s+([A-Za-z0-9_$]+)/,
+  /(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=/,
+  /^#{1,3}\s+(.{2,36})$/,
+  /(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/,
+  /(?:pub\s+)?struct\s+([A-Za-z0-9_]+)/,
+];
+
+function extractChangedSymbols(diff: FileDiff): string[] {
   const found = new Set<string>();
-  const patterns = [
-    /(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)/,
-    /(?:export\s+)?(?:interface|type|class|enum)\s+([A-Za-z0-9_$]+)/,
-    /(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=/,
-    /^#{1,3}\s+(.{2,36})$/,
-    /(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/,
-    /(?:pub\s+)?struct\s+([A-Za-z0-9_]+)/,
-  ];
   for (const h of diff.hunks) {
     for (const line of h.lines) {
       if (line.type === 'context') continue;
       const trimmed = line.content.trim();
-      for (const re of patterns) {
+      for (const re of SYMBOL_PATTERNS) {
         const m = trimmed.match(re);
         if (m && m[1]) {
           found.add(m[1].trim());
@@ -254,7 +288,7 @@ export function getFileHistory(repo: RepoState, filePath: string): FileHistoryRe
         hunkCount: diff.hunks.length,
         oldContent,
         newContent,
-        changedSymbols: extractChangedSymbols(oldContent, newContent, status),
+        changedSymbols: extractChangedSymbols(diff),
         localBranches: branchesByCommit.get(commit.id) ?? [],
         tags: tagsByCommit.get(commit.id) ?? [],
       });

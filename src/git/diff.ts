@@ -19,7 +19,127 @@ interface RawOp {
 }
 
 /**
- * Exact LCS line diff (O(N*M) DP, fast for source code files up to several thousand lines).
+ * Myers O(ND) shortest-edit-script line diff.
+ * Uses O(D) space per step instead of an O(N*M) DP matrix, keeping memory and CPU
+ * tiny for real-world source files while guaranteeing a safe linear fallback on
+ * pathological / huge generated files.
+ */
+function myersDiff(a: string[], b: string[], prefix: number): RawOp[] {
+  const n = a.length;
+  const m = b.length;
+  const max = n + m;
+  // Cap edit-distance exploration so massive minified/generated diffs never stall the UI
+  const maxD = Math.min(max, 2500);
+  const offset = maxD;
+  const v = new Int32Array(2 * maxD + 1);
+  const trace: Int32Array[] = [];
+
+  let foundD = -1;
+
+  for (let d = 0; d <= maxD; d++) {
+    trace.push(v.slice(offset - d, offset + d + 1));
+
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
+        x = v[offset + k + 1];
+      } else {
+        x = v[offset + k - 1] + 1;
+      }
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x++;
+        y++;
+      }
+      v[offset + k] = x;
+
+      if (x >= n && y >= m) {
+        foundD = d;
+        break;
+      }
+    }
+    if (foundD !== -1) break;
+  }
+
+  // Fallback for giant completely-rewritten files exceeding maxD edits
+  if (foundD === -1) {
+    const fallback: RawOp[] = [];
+    for (let i = 0; i < n; i++) {
+      fallback.push({ type: 'delete', line: a[i], oldIdx: prefix + i + 1, newIdx: -1 });
+    }
+    for (let j = 0; j < m; j++) {
+      fallback.push({ type: 'insert', line: b[j], oldIdx: -1, newIdx: prefix + j + 1 });
+    }
+    return fallback;
+  }
+
+  // Backtrack shortest edit path from (n, m) to (0, 0)
+  const reversed: RawOp[] = [];
+  let x = n;
+  let y = m;
+
+  for (let d = foundD; d > 0; d--) {
+    const prevV = trace[d];
+    const k = x - y;
+    const prevIdx = (kk: number) => prevV[kk + d];
+
+    let prevK: number;
+    if (k === -d || (k !== d && prevIdx(k - 1) < prevIdx(k + 1))) {
+      prevK = k + 1;
+    } else {
+      prevK = k - 1;
+    }
+
+    const prevX = prevIdx(prevK);
+    const prevY = prevX - prevK;
+
+    while (x > prevX && y > prevY) {
+      x--;
+      y--;
+      reversed.push({
+        type: 'equal',
+        line: a[x],
+        oldIdx: prefix + x + 1,
+        newIdx: prefix + y + 1,
+      });
+    }
+
+    if (x === prevX) {
+      y--;
+      reversed.push({
+        type: 'insert',
+        line: b[y],
+        oldIdx: -1,
+        newIdx: prefix + y + 1,
+      });
+    } else {
+      x--;
+      reversed.push({
+        type: 'delete',
+        line: a[x],
+        oldIdx: prefix + x + 1,
+        newIdx: -1,
+      });
+    }
+  }
+
+  while (x > 0 && y > 0) {
+    x--;
+    y--;
+    reversed.push({
+      type: 'equal',
+      line: a[x],
+      oldIdx: prefix + x + 1,
+      newIdx: prefix + y + 1,
+    });
+  }
+
+  reversed.reverse();
+  return reversed;
+}
+
+/**
+ * Fast line diff with common prefix/suffix trimming and Myers O(ND) core.
  */
 export function computeRawDiff(oldText: string, newText: string): RawOp[] {
   const a = splitLines(oldText);
@@ -60,45 +180,9 @@ export function computeRawDiff(oldText: string, newText: string): RawOp[] {
       ops.push({ type: 'delete', line: aMid[i], oldIdx: prefix + i + 1, newIdx: -1 });
     }
   } else {
-    // Standard LCS table
-    const dp: Int32Array[] = Array.from({ length: an + 1 }, () => new Int32Array(bm + 1));
-    for (let i = an - 1; i >= 0; i--) {
-      for (let j = bm - 1; j >= 0; j--) {
-        if (aMid[i] === bMid[j]) {
-          dp[i][j] = dp[i + 1][j + 1] + 1;
-        } else {
-          dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
-        }
-      }
-    }
-
-    let i = 0;
-    let j = 0;
-    while (i < an && j < bm) {
-      if (aMid[i] === bMid[j]) {
-        ops.push({
-          type: 'equal',
-          line: aMid[i],
-          oldIdx: prefix + i + 1,
-          newIdx: prefix + j + 1,
-        });
-        i++;
-        j++;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        ops.push({ type: 'delete', line: aMid[i], oldIdx: prefix + i + 1, newIdx: -1 });
-        i++;
-      } else {
-        ops.push({ type: 'insert', line: bMid[j], oldIdx: -1, newIdx: prefix + j + 1 });
-        j++;
-      }
-    }
-    while (i < an) {
-      ops.push({ type: 'delete', line: aMid[i], oldIdx: prefix + i + 1, newIdx: -1 });
-      i++;
-    }
-    while (j < bm) {
-      ops.push({ type: 'insert', line: bMid[j], oldIdx: -1, newIdx: prefix + j + 1 });
-      j++;
+    const midOps = myersDiff(aMid, bMid, prefix);
+    for (let idx = 0; idx < midOps.length; idx++) {
+      ops.push(midOps[idx]);
     }
   }
 

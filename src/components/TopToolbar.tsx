@@ -59,7 +59,7 @@ interface TopToolbarProps {
   nativeBusy?: boolean;
 }
 
-export const TopToolbar: React.FC<TopToolbarProps> = ({
+export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
   repos,
   activeRepo,
   onSelectRepo,
@@ -124,26 +124,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           {/* Gitdrasil Brand Mark */}
           <div className="flex items-center gap-2 pr-3 mr-1 border-r border-[var(--border-subtle)] shrink-0">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              className="text-teal-600 dark:text-teal-400 shrink-0"
+            <img
+              src={isDark ? './logo-dark.svg?v=0.3.2' : './logo-light.svg?v=0.3.2'}
+              alt=""
+              width={26}
+              height={26}
+              referrerPolicy="no-referrer"
+              className="w-[26px] h-[26px] shrink-0"
               aria-hidden="true"
-            >
-              <path
-                d="M12 20V5M12 14L6 9.5V6.5M12 14L18 9.5V6.5M12 17.5L8 20.5M12 17.5L16 20.5"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="4.5" r="2" fill="currentColor" />
-              <circle cx="6" cy="6" r="1.75" fill="currentColor" />
-              <circle cx="18" cy="6" r="1.75" fill="currentColor" />
-            </svg>
-            <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            />
+            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
               Gitdrasil
             </span>
           </div>
@@ -574,7 +564,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       )}
     </header>
   );
-};
+});
 
 interface ToolbarButtonProps {
   icon: React.ReactNode;

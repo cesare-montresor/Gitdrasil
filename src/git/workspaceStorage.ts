@@ -125,8 +125,8 @@ export function savePersistedRepos(repos: RepoState[]): void {
     }
     const compact = repos.map((r) => ({
       ...r,
-      undoStack: r.undoStack.slice(-10),
-      redoStack: r.redoStack.slice(-5),
+      undoStack: [],
+      redoStack: [],
     }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
   } catch {
