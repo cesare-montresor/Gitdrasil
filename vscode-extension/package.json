@@ -4,6 +4,7 @@
   "description": "Visual Git commit graph, grouped remote branches, and summarized single-file Git history right in the VS Code sidebar.",
   "version": "0.3.0",
   "publisher": "gitdrasil",
+  "icon": "media/icon.png",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"

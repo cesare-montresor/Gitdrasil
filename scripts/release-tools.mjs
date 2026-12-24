@@ -367,6 +367,22 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, '.nojekyll'), '', 'utf8');
 
+  // Copy favicons and app icons into GitHub Pages root
+  const iconCopies = [
+    ['public/favicon.svg', 'favicon.svg'],
+    ['public/favicon.ico', 'favicon.ico'],
+    ['public/favicon-32x32.png', 'favicon-32x32.png'],
+    ['public/apple-touch-icon.png', 'apple-touch-icon.png'],
+    ['src-tauri/icons/128x128.png', 'icon-128.png'],
+    ['src-tauri/icons/icon.png', 'icon-512.png'],
+  ];
+  for (const [srcRel, destName] of iconCopies) {
+    const srcAbs = path.join(ROOT, srcRel);
+    if (fs.existsSync(srcAbs)) {
+      fs.copyFileSync(srcAbs, path.join(outDir, destName));
+    }
+  }
+
   const screenshots = copyScreenshots(outDir);
 
   let hasWebDemo = false;
@@ -472,12 +488,21 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
       height: 64px;
     }
     .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
       font-size: 18px;
       font-weight: 700;
       letter-spacing: -0.02em;
       color: var(--text);
       white-space: nowrap;
       flex-shrink: 0;
+    }
+    .brand img {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      display: block;
     }
     .brand:hover { text-decoration: none; }
     .nav-links {
@@ -826,10 +851,15 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     }
   `;
 
+  const headIconsHtml = `  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />`;
+
   const renderTopbar = (active) => `
     <header class="topbar">
       <div class="container topbar-inner">
-        <a href="./index.html" class="brand">Gitdrasil</a>
+        <a href="./index.html" class="brand"><img src="./icon-128.png" alt="" width="26" height="26" /><span>Gitdrasil</span></a>
         <nav class="nav-links" aria-label="Primary">
           <a href="./index.html#screenshots" class="${active === 'home' ? 'active' : ''}">Screenshots</a>
           <a href="./index.html#demo">Web Demo</a>
@@ -917,6 +947,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Gitdrasil ${escapeHtml(tag)} — Open-Source Visual Git Client</title>
   <meta name="description" content="Open-source cross-platform visual Git client with multi-lane commit graph, 3-way merge editor, repository snapshot browser, single-file history summaries, and VS Code sidebar extension." />
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>
@@ -1135,6 +1166,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Documentation — Gitdrasil ${escapeHtml(tag)}</title>
   <meta name="description" content="Installation guides, Git provider setup, workflows, VS Code extension, and release-branch automation docs for Gitdrasil ${escapeHtml(tag)}." />
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>
@@ -1244,6 +1276,7 @@ git push origin release</code></pre>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Changelog — Gitdrasil ${escapeHtml(tag)}</title>
+${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
 <body>
