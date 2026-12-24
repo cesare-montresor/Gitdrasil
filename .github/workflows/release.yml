@@ -26,6 +26,11 @@ on:
         type: boolean
         required: false
         default: false
+      include_macos:
+        description: 'Re-enable macOS Universal (.dmg/.zip) desktop build (deactivated by default)'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: gitdrasil-release-pipeline
@@ -77,6 +82,7 @@ jobs:
           SKIP_MARKETPLACES: ${{ github.event.inputs.skip_marketplaces == 'true' && 'true' || 'false' }}
           SKIP_PAGES: ${{ github.event.inputs.skip_pages == 'true' && 'true' || 'false' }}
           UPDATE_PAGES_ONLY: ${{ github.event.inputs.update_pages_only == 'true' && 'true' || 'false' }}
+          INCLUDE_MACOS: ${{ github.event.inputs.include_macos == 'true' && 'true' || 'false' }}
         run: |
           set -euo pipefail
 
@@ -130,10 +136,12 @@ jobs:
           const tagExists = process.env.TAG_EXISTS === 'true';
           const releaseExists = process.env.RELEASE_EXISTS === 'true';
           const openvsxPublished = process.env.OPENVSX_PUBLISHED === 'true';
+          const includeMacos = process.env.INCLUDE_MACOS === 'true';
           const existing = new Set(JSON.parse(process.env.EXISTING_ASSETS_JSON || '[]'));
 
           const allTargets = [
             {
+              enabled: includeMacos,
               os_label: 'macos-universal',
               runner: 'macos-latest',
               platform: 'macos',
@@ -210,8 +218,8 @@ jobs:
           ];
 
           const missingTargets = allTargets
-            .filter((t) => force || t.required.some((f) => !existing.has(f)))
-            .map(({ required, ...matrixEntry }) => matrixEntry);
+            .filter((t) => t.enabled !== false && (force || t.required.some((f) => !existing.has(f))))
+            .map(({ required, enabled, ...matrixEntry }) => matrixEntry);
 
           const needClients = process.env.UPDATE_PAGES_ONLY === 'true' ? false : missingTargets.length > 0;
           const needVscode = process.env.UPDATE_PAGES_ONLY === 'true' ? false : (force || !existing.has('gitdrasil-vscode.vsix'));
@@ -260,6 +268,9 @@ jobs:
             '| Component | Status | Action |',
             '| --- | --- | --- |',
             ...allTargets.map((t) => {
+              if (t.enabled === false) {
+                return `| **${t.os_label}** | ⏸️ Deactivated | Skip |`;
+              }
               const missing = t.required.filter((f) => !existing.has(f));
               const ok = !force && missing.length === 0;
               return `| **${t.os_label}** | ${ok ? '✅ Complete' : `⚠️ Missing (${missing.length})`} | ${ok || !needClients ? 'Skip' : 'Build'} |`;
@@ -425,7 +436,9 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| **Windows (x64)** | [Gitdrasil-windows-x64-setup.exe](${DL}/Gitdrasil-windows-x64-setup.exe) (NSIS) · [Gitdrasil-windows-x64.msi](${DL}/Gitdrasil-windows-x64.msi) (WiX) | [Gitdrasil-windows-x64-portable.zip](${DL}/Gitdrasil-windows-x64-portable.zip) |"
             echo "| **Windows (ARM64)** | [Gitdrasil-windows-arm64-setup.exe](${DL}/Gitdrasil-windows-arm64-setup.exe) (NSIS) | [Gitdrasil-windows-arm64-portable.zip](${DL}/Gitdrasil-windows-arm64-portable.zip) |"
-            echo "| **macOS (Apple Silicon + Intel)** | [Gitdrasil-macos-universal.dmg](${DL}/Gitdrasil-macos-universal.dmg) | [Gitdrasil-macos-universal.zip](${DL}/Gitdrasil-macos-universal.zip) (\`.app\` + \`.dmg\`) |"
+            if [ -f "release-files/Gitdrasil-macos-universal.dmg" ]; then
+              echo "| **macOS (Apple Silicon + Intel)** | [Gitdrasil-macos-universal.dmg](${DL}/Gitdrasil-macos-universal.dmg) | [Gitdrasil-macos-universal.zip](${DL}/Gitdrasil-macos-universal.zip) (\`.app\` + \`.dmg\`) |"
+            fi
             echo "| **Debian / Ubuntu / Mint (x64)** | [Gitdrasil-linux-x64.deb](${DL}/Gitdrasil-linux-x64.deb) | \`sudo apt install ./Gitdrasil-linux-x64.deb\` |"
             echo "| **Fedora / RHEL / openSUSE (x64)** | [Gitdrasil-linux-x64.rpm](${DL}/Gitdrasil-linux-x64.rpm) | \`sudo dnf install ./Gitdrasil-linux-x64.rpm\` |"
             echo "| **Universal Linux (x64)** | [Gitdrasil-linux-x64.AppImage](${DL}/Gitdrasil-linux-x64.AppImage) | \`chmod +x Gitdrasil-linux-x64.AppImage\` |"
@@ -539,6 +552,10 @@ jobs:
         run: |
           if [ -z "${TAP_TOKEN}" ] || [ -z "${TAP_REPO}" ]; then
             echo "- **Homebrew Tap**: ⏭️ Skipped (\`HOMEBREW_TAP_TOKEN\` / \`HOMEBREW_TAP_REPO\` not configured — cask included in \`package-manifests.zip\`)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! [ -f dist-ctx/manifests/gitdrasil.rb ] || grep -q "REPLACE_WITH_SHA256" dist-ctx/manifests/gitdrasil.rb; then
+            echo "- **Homebrew Tap**: ⏸️ Skipped (macOS build deactivated for this release)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
