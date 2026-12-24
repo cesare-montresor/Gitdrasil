@@ -1,6 +1,6 @@
 [package]
 name = "gitdrasil"
-version = "0.3.0"
+version = "0.3.1"
 description = "Gitdrasil — Open-Source Cross-Platform Visual Git Client (Tauri + Rust)"
 authors = ["Gitdrasil Contributors"]
 license = "MPL-2.0"

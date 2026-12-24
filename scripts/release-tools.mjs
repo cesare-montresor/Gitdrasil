@@ -710,7 +710,52 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     .shot-body h3 { margin: 0 0 8px; font-size: 17px; }
     .shot-body p { margin: 0; color: var(--muted); font-size: 14.5px; }
 
-    /* Downloads Grid */
+    /* Downloads Grouped by OS Family */
+    .dl-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+    .dl-group {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .dl-group-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .dl-group-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .dl-group-head h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .dl-group-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .dl-group-badge {
+      display: none;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+    .dl-group.is-detected .dl-group-badge { display: inline-flex; }
     .dl-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -1013,11 +1058,17 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     })
     .join('\n');
 
-  const downloadsHtml = downloads
-    .map((d) => {
-      const extMatch = d.file.match(/(\.[A-Za-z0-9]+)$/);
-      const shortExt = extMatch ? extMatch[1] : d.format.split(/\s+/)[0];
-      return `<article class="dl-card" data-os="${escapeHtml(d.os)}">
+  const osFamilyMeta = [
+    { os: 'windows', title: 'Windows', subtitle: 'Windows 10 / 11 · x64 & ARM64 installers' },
+    { os: 'linux', title: 'Linux', subtitle: 'Debian/Ubuntu, Fedora/RHEL, AppImage & Flatpak' },
+    { os: 'macos', title: 'macOS', subtitle: 'Apple Silicon & Intel universal bundle' },
+    { os: 'editor', title: 'Editor Extensions', subtitle: 'VS Code & Open VSX sidebar integration' },
+  ];
+
+  const renderDownloadCard = (d) => {
+    const extMatch = d.file.match(/(\.[A-Za-z0-9]+)$/);
+    const shortExt = extMatch ? extMatch[1] : d.format.split(/\s+/)[0];
+    return `<article class="dl-card" data-os="${escapeHtml(d.os)}">
         <div class="dl-head">
           <div class="dl-top">
             <h3 title="${escapeHtml(d.label)}">${escapeHtml(d.label)}</h3>
@@ -1035,7 +1086,26 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
         </div>
         <a class="btn-primary dl-btn" href="${escapeHtml(d.url)}" title="Download ${escapeHtml(d.file)}">Download ${escapeHtml(shortExt)}</a>
       </article>`;
+  };
+
+  const downloadsHtml = osFamilyMeta
+    .map((group) => {
+      const items = downloads.filter((d) => d.os === group.os);
+      if (items.length === 0) return '';
+      return `<div class="dl-group" data-os-group="${escapeHtml(group.os)}">
+        <div class="dl-group-head">
+          <div class="dl-group-title-wrap">
+            <h3>${escapeHtml(group.title)}</h3>
+            <span class="dl-group-badge mono">Detected OS</span>
+          </div>
+          <span class="dl-group-sub">${escapeHtml(group.subtitle)}</span>
+        </div>
+        <div class="dl-grid">
+          ${items.map(renderDownloadCard).join('\n')}
+        </div>
+      </div>`;
     })
+    .filter(Boolean)
     .join('\n');
 
   // 1. General Project Homepage (index.html)
@@ -1181,7 +1251,7 @@ ${headIconsHtml}
           </div>
         </div>
 
-        <div class="dl-grid">
+        <div class="dl-groups" id="dl-groups">
           ${downloadsHtml}
         </div>
       </div>
@@ -1217,10 +1287,16 @@ ${headIconsHtml}
 
   <script>
     (function () {
-      // Highlight matching OS download cards
+      // Promote and highlight the visitor's detected OS family group
       var ua = (navigator.platform + ' ' + navigator.userAgent).toLowerCase();
       var os = ua.includes('mac') ? 'macos' : ua.includes('win') ? 'windows' : (ua.includes('linux') || ua.includes('x11')) ? 'linux' : '';
       if (os) {
+        var groupsContainer = document.getElementById('dl-groups');
+        var matchedGroup = document.querySelector('.dl-group[data-os-group="' + os + '"]');
+        if (groupsContainer && matchedGroup) {
+          matchedGroup.classList.add('is-detected');
+          groupsContainer.insertBefore(matchedGroup, groupsContainer.firstChild);
+        }
         document.querySelectorAll('.dl-card[data-os="' + os + '"]').forEach(function (el) {
           el.classList.add('recommended');
         });
