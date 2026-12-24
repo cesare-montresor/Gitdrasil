@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Future enhancements and upcoming release items go here.
 
+## [0.3.1] - 2026-12-24
+
+### Added
+- **Clean Start Screen & Zero Bundled Demo Repos**: Replaced pre-seeded demo repositories with a clean `WelcomeView` start screen for opening local disk repositories, cloning, or initializing new workspaces.
+- **Automated UI E2E & Core Performance Test Suite**: Added 15 automated Vitest + Testing Library tests covering full Git workflows, Myers diffing, undo/redo structural sharing, and native delta hydration.
+- **OS-Grouped Website Downloads & Private Repo Highlight**: Regrouped GitHub Pages downloads by OS family (Windows, Linux, macOS, Editor Extensions) with automatic detected-OS promotion, one-click command copy, and explicit MPL-2.0 free-for-private-repos messaging.
+
+### Changed
+- **MPL-2.0 License**: Migrated project licensing to Mozilla Public License 2.0 across all packages, desktop bundles, Flatpak metadata, and VS Code extension manifests.
+- **Exact Vector Gitdrasil Brand Icons**: Applied the custom vector Gitdrasil icon set across the web app, adaptive favicon, Tauri desktop icons (`.png`, `.ico`, `.icns`), VS Code sidebar extension, and GitHub Pages header.
+- **Major Performance, Memory & Bundle Optimizations**:
+  - Replaced `O(N*M)` quadratic diff DP matrix with **Myers `O(ND)` diff** and removed duplicate diff computation in single-file history.
+  - Switched undo/redo snapshots to **structural sharing** (eliminating full deep clones of immutable commit trees) and excluded ephemeral undo stacks from `localStorage` persistence.
+  - Virtualized large commit graphs, memoized core workspace panels, upgraded graph topological sorting to a binary max-heap, and code-split heavy secondary views (~232 KB trimmed from initial JS bundle).
+  - Moved blocking Tauri/Rust `libgit2` & CLI commands onto `tokio::task::spawn_blocking` and switched native snapshots to delta-only index/working overrides (~66% smaller IPC payloads).
+
+### Fixed
+- Resolved Rust borrow-checker (`E0502`) issue in `src-tauri/src/git_native.rs`, added `cargo check` to CI, hardened GitHub Pages relative asset paths (`VITE_BASE_PATH='./'`), and fixed download button text overflow on the website.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

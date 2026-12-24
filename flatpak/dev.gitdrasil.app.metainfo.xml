@@ -25,6 +25,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.1" date="2026-12-24">
+      <description>
+        <p>Gitdrasil v0.3.1 cross-platform release.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-23">
       <description>
         <p>Gitdrasil v0.3.0 cross-platform release.</p>
