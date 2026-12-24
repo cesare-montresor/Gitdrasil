@@ -125,14 +125,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           {/* Gitdrasil Brand Mark */}
           <div className="flex items-center gap-2 pr-3 mr-1 border-r border-[var(--border-subtle)] shrink-0">
             <img
-              src="./icon-128.png"
+              src={isDark ? './logo-dark.svg?v=0.3.2' : './logo-light.svg?v=0.3.2'}
               alt=""
-              width={20}
-              height={20}
-              className="w-5 h-5 rounded shrink-0"
+              width={26}
+              height={26}
+              referrerPolicy="no-referrer"
+              className="w-[26px] h-[26px] shrink-0"
               aria-hidden="true"
             />
-            <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
               Gitdrasil
             </span>
           </div>

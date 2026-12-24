@@ -217,7 +217,7 @@ pkgrel=1
 pkgdesc="Open-source cross-platform visual Git client"
 arch=('x86_64' 'aarch64')
 url="https://github.com/${repoSlug}"
-license=('MIT')
+license=('MPL-2.0')
 depends=('gtk3' 'webkit2gtk-4.1' 'openssl')
 provides=('gitdrasil')
 conflicts=('gitdrasil')
@@ -370,6 +370,8 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   // Copy favicons and app icons into GitHub Pages root
   const iconCopies = [
     ['public/favicon.svg', 'favicon.svg'],
+    ['public/logo-dark.svg', 'logo-dark.svg'],
+    ['public/logo-light.svg', 'logo-light.svg'],
     ['public/favicon.ico', 'favicon.ico'],
     ['public/favicon-32x32.png', 'favicon-32x32.png'],
     ['public/apple-touch-icon.png', 'apple-touch-icon.png'],
@@ -485,25 +487,27 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
       align-items: center;
       justify-content: space-between;
       gap: 32px;
-      height: 64px;
+      height: 76px;
     }
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      font-size: 18px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      gap: 12px;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
       color: var(--text);
       white-space: nowrap;
       flex-shrink: 0;
     }
     .brand img {
-      width: 26px;
-      height: 26px;
-      border-radius: 6px;
+      width: 40px;
+      height: 40px;
       display: block;
     }
+    .brand .brand-logo-light { display: none; }
+    html[data-theme="light"] .brand .brand-logo-dark { display: none; }
+    html[data-theme="light"] .brand .brand-logo-light { display: block; }
     .brand:hover { text-decoration: none; }
     .nav-links {
       display: flex;
@@ -851,15 +855,16 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     }
   `;
 
-  const headIconsHtml = `  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
-  <link rel="icon" href="./favicon.ico" sizes="any" />
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />`;
+  const headIconsHtml = `  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=0.3.2" />
+  <link rel="icon" type="image/png" sizes="128x128" href="./icon-128.png?v=0.3.2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=0.3.2" />
+  <link rel="icon" href="./favicon.ico?v=0.3.2" sizes="any" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=0.3.2" />`;
 
   const renderTopbar = (active) => `
     <header class="topbar">
       <div class="container topbar-inner">
-        <a href="./index.html" class="brand"><img src="./icon-128.png" alt="" width="26" height="26" /><span>Gitdrasil</span></a>
+        <a href="./index.html" class="brand"><img src="./logo-dark.svg?v=0.3.2" class="brand-logo-dark" alt="" width="40" height="40" /><img src="./logo-light.svg?v=0.3.2" class="brand-logo-light" alt="" width="40" height="40" /><span>Gitdrasil</span></a>
         <nav class="nav-links" aria-label="Primary">
           <a href="./index.html#screenshots" class="${active === 'home' ? 'active' : ''}">Screenshots</a>
           <a href="./index.html#demo">Web Demo</a>
@@ -875,7 +880,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   const renderFooter = () => `
     <footer>
       <div class="container footer-inner">
-        <div>Gitdrasil ${escapeHtml(tag)} · Open-source MIT License · Built with React, TypeScript, Tauri v2 &amp; Rust</div>
+        <div>Gitdrasil ${escapeHtml(tag)} · Open-source MPL-2.0 License · Built with React, TypeScript, Tauri v2 &amp; Rust</div>
         <div class="footer-links">
           <a href="./index.html">Home</a>
           ${hasWebDemo ? '<a href="./demo/">Live Web Demo</a>' : ''}
@@ -959,7 +964,7 @@ ${headIconsHtml}
         <div class="meta-line">
           <span class="mono">${escapeHtml(tag)}</span>
           <span aria-hidden="true">·</span>
-          <span>Open-source MIT</span>
+          <span>Open-source MPL-2.0</span>
           <span aria-hidden="true">·</span>
           <span>macOS, Windows, Linux, VS Code &amp; Browser Demo</span>
         </div>

@@ -31,7 +31,7 @@
     "active": true,
     "targets": "all",
     "publisher": "Gitdrasil Contributors",
-    "license": "MIT",
+    "license": "MPL-2.0",
     "homepage": "https://github.com/gitdrasil/gitdrasil",
     "icon": [
       "icons/32x32.png",
