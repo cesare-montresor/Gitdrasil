@@ -1,0 +1,166 @@
+name: Fast Dev Release (Linux RPM + Web Demo)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      skip_rpm:
+        description: 'Skip Linux x64 .rpm build (Web Demo only)'
+        type: boolean
+        required: false
+        default: false
+      skip_pages:
+        description: 'Skip GitHub Pages Web Demo deployment (Linux .rpm only)'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: gitdrasil-fast-dev-main
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Web Demo & Site (GitHub Pages) — fast ~1 min deployment, no tests/lint
+  # ---------------------------------------------------------------------------
+  deploy-web-demo:
+    name: Deploy Web Demo (GitHub Pages)
+    if: ${{ github.event.inputs.skip_pages != 'true' }}
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node & install dependencies
+        uses: ./.github/actions/setup-gitdrasil-env
+        with:
+          install-npm: 'true'
+
+      - name: Read VERSION & build Web Demo bundle
+        id: meta
+        env:
+          VITE_BASE_PATH: './'
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          npm run build
+
+      - name: Generate GitHub Pages site & /demo/
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p pages-ctx
+          gh release download "${{ steps.meta.outputs.tag }}" \
+            --pattern "SHA256SUMS.txt" \
+            --dir pages-ctx --clobber || true
+          node scripts/release-tools.mjs extract-notes "${{ steps.meta.outputs.version }}" pages-ctx/release-notes.md
+          node scripts/release-tools.mjs generate-pages \
+            "${{ steps.meta.outputs.version }}" \
+            "${{ github.repository }}" \
+            "pages-ctx/SHA256SUMS.txt" \
+            "pages-ctx/release-notes.md" \
+            "pages-dist" \
+            --demo-dir dist
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  # ---------------------------------------------------------------------------
+  # 2. Linux x64 .rpm Desktop Build — minimal deps, RPM bundle only, no tests
+  # ---------------------------------------------------------------------------
+  build-linux-rpm:
+    name: Build & Publish Linux x64 (.rpm)
+    if: ${{ github.event.inputs.skip_rpm != 'true' }}
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node, VERSION sync & Rust cache
+        uses: ./.github/actions/setup-gitdrasil-env
+        with:
+          sync-version: 'true'
+          install-npm: 'true'
+          setup-rust: 'true'
+          rust-cache-key: 'fast-linux-x64-rpm'
+
+      - name: Install minimal Linux Tauri + RPM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config \
+            rpm
+
+      - name: Build Linux x64 .rpm package
+        run: npx @tauri-apps/cli build --bundles rpm
+
+      - name: Publish Gitdrasil-linux-x64.rpm to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          TAG="v${VERSION}"
+          mkdir -p release-out
+
+          RPM_FILE=$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1 || true)
+          if [ -z "$RPM_FILE" ]; then
+            echo "::error::Linux .rpm bundle was not produced."
+            exit 1
+          fi
+
+          cp "$RPM_FILE" "release-out/Gitdrasil-linux-x64.rpm"
+          (cd release-out && sha256sum Gitdrasil-linux-x64.rpm > SHA256SUMS.txt)
+          ls -lh release-out/
+
+          # Ensure tag exists on origin
+          if ! git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "Gitdrasil ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+
+          node scripts/release-tools.mjs extract-notes "${VERSION}" release-notes.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              release-out/Gitdrasil-linux-x64.rpm \
+              release-out/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              release-out/Gitdrasil-linux-x64.rpm \
+              release-out/SHA256SUMS.txt \
+              --title "Gitdrasil ${TAG}" \
+              --notes-file release-notes.md
+          fi
+
+          echo "### Fast Dev Release — Gitdrasil \`${TAG}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Linux x64 RPM**: [Gitdrasil-linux-x64.rpm](https://github.com/${{ github.repository }}/releases/download/${TAG}/Gitdrasil-linux-x64.rpm)" >> "$GITHUB_STEP_SUMMARY"

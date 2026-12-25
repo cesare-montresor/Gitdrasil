@@ -1,12 +1,6 @@
-name: Gitdrasil CI, Pages & Release
+name: Full CI & Multi-Platform Release (Manual)
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       force_rebuild:
