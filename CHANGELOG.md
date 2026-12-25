@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Future enhancements and upcoming release items go here.
 
+## [0.3.2] - 2026-12-25
+
+### Added
+- **Direct Personal Access Token Integrations**: Connect GitHub, GitLab, Bitbucket, and self-hosted Git servers (Gitea, Forgejo/Codeberg, GitLab Self-Managed, GitHub Enterprise) directly from standalone desktop apps and web builds using Personal Access Tokens—supporting private repository browsing, authenticated disk clones, and SSH key sync without requiring an OAuth server.
+- **Playwright Browser E2E & Expanded UI Test Suites**: Added real Chromium Playwright UI tests (`npm run test:e2e`) running against the built production bundle plus expanded Vitest UI suites covering Settings, offline GitHub PAT sign-in, Diff Viewer inline editing, File History, 3-Way Merge Conflict resolution, Command Palette shortcuts, themes, and Commit Graph context menus—all automated in CI.
+- **Website Icons & Community Links**: Added OS family, Git provider, and UI icons across the GitHub Pages site, docs, and changelog alongside direct Contribute and Feedback & Issues links.
+
+### Changed
+- **Unified Single `main` Release Workflow**: Consolidated GitHub Actions into a single `main.yml` pipeline that detects `VERSION` bumps on `main` to orchestrate validation, browser UI tests, cross-platform installers, VS Code extension packaging, and GitHub Pages deployment.
+- **Polished README & Integrations UI**: Added the Gitdrasil emblem and refreshed documentation in `README.md`, and moved optional self-hosted OAuth App configuration behind a clean collapsible section.
+
+### Fixed
+- **Desktop Settings Reliability (Linux `.rpm` / `.flatpak`)**: Bundled `SettingsView` directly with an error boundary, switched Tauri builds to relative `./` Vite asset paths with a WebKitGTK-compatible CSP, and enabled the Linux `WEBKIT_DISABLE_DMABUF_RENDERER=1` fallback automatically.
+- **GNOME Software Icons & AppStream Metadata**: Added `64x64` PNG and scalable SVG icons, AppStream metainfo with real Gitdrasil project links for `.rpm`/`.deb`, and in-SDK `appstreamcli compose` + Flathub runtime metadata for `.flatpak` bundles.
+
 ## [0.3.1] - 2026-12-24
 
 ### Added
