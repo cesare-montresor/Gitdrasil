@@ -44,7 +44,9 @@ import {
   ProviderSshKeySummary,
   ProviderStatusInfo,
   RemoteRepoSummary,
+  buildAuthenticatedCloneUrl,
   cloneRemoteRepo,
+  connectProviderWithToken,
   disconnectProvider,
   fetchAiBackends,
   fetchAuthStatus,
@@ -75,13 +77,103 @@ interface SettingsViewProps {
   initialTab: SettingsTabId;
   initialIntegrationSubTab?: GitProviderId | 'ai';
   activeRepoName?: string;
+  isDesktop?: boolean;
+  defaultCloneDir?: string;
   settings: UserSettings;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onResetSettings: () => void;
   onClonedRepo: (repo: RepoState) => void;
+  onCloneNativeRepo?: (
+    remoteUrl: string,
+    destDir: string,
+    options?: { shallow?: boolean; sparse?: boolean }
+  ) => Promise<void>;
   onNotify: (message: string, ok?: boolean) => void;
   onExit: () => void;
 }
+
+const FALLBACK_PROVIDERS: Record<GitProviderId, ProviderStatusInfo> = {
+  github: {
+    id: 'github',
+    label: 'GitHub',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'GITHUB_CLIENT_ID',
+    clientSecretEnv: 'GITHUB_CLIENT_SECRET',
+    developerPortalUrl: 'https://github.com/settings/developers',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+  gitlab: {
+    id: 'gitlab',
+    label: 'GitLab',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'GITLAB_CLIENT_ID',
+    clientSecretEnv: 'GITLAB_CLIENT_SECRET',
+    developerPortalUrl: 'https://gitlab.com/-/user_settings/applications',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+  bitbucket: {
+    id: 'bitbucket',
+    label: 'Bitbucket',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'BITBUCKET_CLIENT_ID',
+    clientSecretEnv: 'BITBUCKET_CLIENT_SECRET',
+    developerPortalUrl: 'https://bitbucket.org/account/settings/app-authorizations/',
+    supportsSshKeyApi: false,
+    authMode: null,
+  },
+  custom: {
+    id: 'custom',
+    label: 'Self-Hosted / OAuth2',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'CUSTOM_GIT_CLIENT_ID',
+    clientSecretEnv: 'CUSTOM_GIT_CLIENT_SECRET',
+    developerPortalUrl: 'https://docs.gitea.com/development/oauth2-provider',
+    baseUrl: null,
+    apiFlavor: 'gitea',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+};
+
+const PROVIDER_TOKEN_HELP: Record<
+  GitProviderId,
+  { url: string; linkLabel: string; placeholder: string; hint: string }
+> = {
+  github: {
+    url: 'https://github.com/settings/tokens/new?description=Gitdrasil&scopes=repo,read:user,admin:public_key',
+    linkLabel: 'Generate GitHub Token',
+    placeholder: 'ghp_... or github_pat_...',
+    hint: 'Grant repo + read:user scopes (add admin:public_key to upload SSH keys). Saved locally on this device.',
+  },
+  gitlab: {
+    url: 'https://gitlab.com/-/user_settings/personal_access_tokens?name=Gitdrasil&scopes=api,read_user,write_repository',
+    linkLabel: 'Generate GitLab Token',
+    placeholder: 'glpat-...',
+    hint: 'Grant api + read_user scopes. Saved locally on this device.',
+  },
+  bitbucket: {
+    url: 'https://bitbucket.org/account/settings/app-passwords/new',
+    linkLabel: 'Create App Password',
+    placeholder: 'username:app_password or Bearer token',
+    hint: 'Enter username:app_password (with Repositories Read/Write) or a Bitbucket access token.',
+  },
+  custom: {
+    url: 'https://docs.gitea.com/development/api-usage#authentication',
+    linkLabel: 'Token Docs',
+    placeholder: 'Personal access token for your Git host',
+    hint: 'Works with Gitea, Forgejo (Codeberg), GitLab Self-Managed, and GitHub Enterprise.',
+  },
+};
 
 const NAV_ITEMS: Array<{ id: SettingsTabId; label: string; keywords: string; icon: React.ReactNode }> = [
   { id: 'general', label: 'General', keywords: 'branch fetch clone editor submodules tabs conflict orig', icon: <Sliders className="w-4 h-4" /> },
@@ -115,10 +207,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab,
   initialIntegrationSubTab = 'github',
   activeRepoName = 'Current Repo',
+  isDesktop = false,
+  defaultCloneDir,
   settings,
   onUpdateSettings,
   onResetSettings,
   onClonedRepo,
+  onCloneNativeRepo,
   onNotify,
   onExit,
 }) => {
@@ -135,6 +230,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [loadingIntegrations, setLoadingIntegrations] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<GitProviderId | null>(null);
   const [integrationError, setIntegrationError] = useState<string | null>(null);
+  const [patInput, setPatInput] = useState('');
+  const [customBaseUrl, setCustomBaseUrl] = useState('');
+  const [customApiFlavor, setCustomApiFlavor] = useState<
+    'gitea' | 'forgejo' | 'gitlab-self' | 'github-enterprise'
+  >('gitea');
+  const [savingPat, setSavingPat] = useState(false);
   const [remoteRepos, setRemoteRepos] = useState<RemoteRepoSummary[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [repoSearch, setRepoSearch] = useState('');
@@ -214,8 +315,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [refreshIntegrations]);
 
   const activeProviderInfo: ProviderStatusInfo | null =
-    integrationSubTab !== 'ai' && authStatus
-      ? authStatus.providers.find((p) => p.id === integrationSubTab) ?? null
+    integrationSubTab !== 'ai'
+      ? (authStatus?.providers.find((p) => p.id === integrationSubTab) ??
+        FALLBACK_PROVIDERS[integrationSubTab])
       : null;
 
   const loadRepos = useCallback(async (provider: GitProviderId, q = '') => {
@@ -298,6 +400,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleConnectPat = async (e: React.FormEvent, provider: GitProviderId) => {
+    e.preventDefault();
+    if (!patInput.trim()) return;
+    setIntegrationError(null);
+    setSavingPat(true);
+    try {
+      const session = await connectProviderWithToken(
+        provider,
+        patInput,
+        provider === 'custom'
+          ? { baseUrl: customBaseUrl, apiFlavor: customApiFlavor }
+          : undefined
+      );
+      setPatInput('');
+      await refreshIntegrations();
+      onNotify(`Connected ${session.username} on ${FALLBACK_PROVIDERS[provider].label}.`);
+    } catch (err) {
+      setIntegrationError(
+        err instanceof Error ? err.message : 'Unable to verify Personal Access Token.'
+      );
+    } finally {
+      setSavingPat(false);
+    }
+  };
+
   const handleDisconnect = async (provider: GitProviderId) => {
     try {
       await disconnectProvider(provider);
@@ -309,12 +436,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleClone = async (provider: GitProviderId, spec: string) => {
+  const resolveCloneHttpsUrl = (
+    provider: GitProviderId,
+    spec: string,
+    explicitUrl?: string
+  ): string => {
+    if (explicitUrl && /^https?:\/\//i.test(explicitUrl)) {
+      return explicitUrl;
+    }
+    const cleaned = spec.trim();
+    if (/^(https?:\/\/|ssh:\/\/|git@)/i.test(cleaned)) {
+      return cleaned;
+    }
+    const bare = cleaned.replace(/^\/+/, '').replace(/\.git$/i, '');
+    if (provider === 'github') return `https://github.com/${bare}.git`;
+    if (provider === 'gitlab') return `https://gitlab.com/${bare}.git`;
+    if (provider === 'bitbucket') return `https://bitbucket.org/${bare}.git`;
+    const base = (activeProviderInfo?.baseUrl || customBaseUrl || '').replace(/\/+$/, '');
+    return base ? `${base}/${bare}.git` : cleaned;
+  };
+
+  const handleClone = async (
+    provider: GitProviderId,
+    spec: string,
+    explicitCloneUrl?: string
+  ) => {
     const trimmed = spec.trim();
     if (!trimmed) return;
     setCloningSpec(trimmed);
     setIntegrationError(null);
     try {
+      if ((isDesktop || runtimeInfo?.isTauri) && onCloneNativeRepo) {
+        const rawUrl = resolveCloneHttpsUrl(provider, trimmed, explicitCloneUrl);
+        const authedUrl = buildAuthenticatedCloneUrl(provider, rawUrl);
+        const destBase = defaultCloneDir || settings.defaultCloneDir || '~/Projects';
+        await onCloneNativeRepo(authedUrl, destBase);
+        setDirectSpec('');
+        onExit();
+        return;
+      }
       const payload = await cloneRemoteRepo(provider, trimmed);
       onClonedRepo(hydrateClonedRepo(payload));
       onNotify(
@@ -507,48 +667,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         `Host ${h.alias}\n  HostName ${h.hostName}\n  User ${h.user}\n  Port ${h.port}\n  IdentityFile ${h.identityFile}\n  IdentitiesOnly yes`
     )
     .join('\n\n');
-
-  const envVarRows = [
-    ...(authStatus?.providers ?? []).flatMap((p) => {
-      const rows = [
-        {
-          provider: p.label,
-          variable: p.clientIdEnv,
-          configured: p.configured,
-          purpose: `${p.label} OAuth Client ID`,
-        },
-        {
-          provider: p.label,
-          variable: p.clientSecretEnv,
-          configured: p.configured,
-          purpose: `${p.label} OAuth Client Secret`,
-        },
-      ];
-      if (p.id === 'custom') {
-        rows.unshift(
-          {
-            provider: 'Self-Hosted Git',
-            variable: 'CUSTOM_GIT_BASE_URL',
-            configured: Boolean(p.baseUrl),
-            purpose: 'Base URL (e.g. https://git.company.com)',
-          },
-          {
-            provider: 'Self-Hosted Git',
-            variable: 'CUSTOM_GIT_API_FLAVOR',
-            configured: Boolean(p.apiFlavor),
-            purpose: 'gitea | forgejo | gitlab-self | github-enterprise | generic',
-          }
-        );
-      }
-      return rows;
-    }),
-    ...aiBackends.map((b) => ({
-      provider: b.label,
-      variable: b.envVar,
-      configured: b.configured,
-      purpose: `AI backend (${b.model})`,
-    })),
-  ];
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
@@ -1125,6 +1243,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         setIntegrationSubTab(tab.id);
                         setIntegrationError(null);
                         setDirectSpec('');
+                        setPatInput('');
                         setRepoSearch('');
                       }}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
@@ -1233,17 +1352,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ) : (
                 activeProviderInfo && (
                   <div className="space-y-5">
-                    {/* OAuth Connection Panel */}
-                    <div className="p-4 rounded-lg border border-[#CBD5E1] dark:border-[#2E364A] bg-white dark:bg-[#191D28] space-y-3">
+                    {/* Account Connection Panel (Direct PAT + Optional Server OAuth) */}
+                    <div className="p-4 rounded-lg border border-[#CBD5E1] dark:border-[#2E364A] bg-white dark:bg-[#191D28] space-y-3.5">
                       <div className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            {activeProviderInfo.label} OAuth App
+                          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            <span>{activeProviderInfo.label} Account</span>
+                            {activeProviderInfo.connected && (
+                              <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                {activeProviderInfo.authMode === 'pat' ? 'Access Token' : 'OAuth 2.0'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             {activeProviderInfo.connected && activeProviderInfo.user
                               ? `Connected as ${activeProviderInfo.user.name} (@${activeProviderInfo.user.username}) · Private & public access active`
-                              : `Authorize Gitdrasil via OAuth 2.0 to access private and organization repositories.`}
+                              : `Connect directly with a Personal Access Token to browse, clone private repositories, and manage SSH keys.`}
                           </p>
                         </div>
 
@@ -1256,19 +1380,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <LogOut className="w-3.5 h-3.5" />
                             <span>Disconnect</span>
                           </button>
-                        ) : (
+                        ) : activeProviderInfo.configured ? (
                           <button
                             type="button"
-                            disabled={
-                              !activeProviderInfo.configured ||
-                              connectingProvider === activeProviderInfo.id
-                            }
+                            disabled={connectingProvider === activeProviderInfo.id}
                             onClick={() => handleConnectOAuth(activeProviderInfo.id)}
-                            className={`flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 ${
-                              activeProviderInfo.configured
-                                ? 'bg-teal-600 hover:bg-teal-700 text-white'
-                                : 'bg-slate-200 dark:bg-[#232A3C] text-slate-500 cursor-not-allowed'
-                            }`}
+                            className="flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 bg-teal-600 hover:bg-teal-700 text-white"
                           >
                             {connectingProvider === activeProviderInfo.id ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1278,83 +1395,185 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <span>
                               {connectingProvider === activeProviderInfo.id
                                 ? 'Authorizing...'
-                                : `Connect ${activeProviderInfo.label}`}
+                                : `OAuth Sign-In`}
                             </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('ssh')}
+                            className="flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border border-[#CBD5E1] dark:border-[#323C52] text-slate-700 dark:text-slate-200 hover:border-teal-500 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                            <span>Manage SSH Keys</span>
                           </button>
                         )}
                       </div>
 
-                      {activeProviderInfo.id === 'custom' && (
-                        <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#242B3C] grid grid-cols-2 gap-2 text-[11px]">
-                          <div className="p-2.5 rounded bg-[#F8FAFC] dark:bg-[#13161E] border border-[#E2E8F0] dark:border-[#242B3C]">
-                            <div className="font-semibold text-slate-800 dark:text-slate-200">
-                              Major Self-Hosted Git Software
-                            </div>
-                            <div className="text-slate-500 dark:text-slate-400 mt-1">
-                              Supports <span className="font-mono">gitea</span>,{' '}
-                              <span className="font-mono">forgejo</span> (e.g. Codeberg),{' '}
-                              <span className="font-mono">gitlab-self</span>,{' '}
-                              <span className="font-mono">github-enterprise</span>, or{' '}
-                              <span className="font-mono">generic</span> RFC 6749 OAuth 2.0 + PKCE (S256).
-                            </div>
+                      {/* Direct Personal Access Token Sign-In (works everywhere including standalone desktop) */}
+                      {!activeProviderInfo.connected && (
+                        <form
+                          onSubmit={(e) => handleConnectPat(e, activeProviderInfo.id)}
+                          className="pt-3 border-t border-[#E2E8F0] dark:border-[#242B3C] space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor={`pat-input-${activeProviderInfo.id}`}
+                              className="text-xs font-semibold text-slate-800 dark:text-slate-200"
+                            >
+                              Connect with Personal Access Token
+                            </label>
+                            <a
+                              href={PROVIDER_TOKEN_HELP[activeProviderInfo.id].url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] font-medium text-teal-600 dark:text-teal-400 hover:underline inline-flex items-center gap-1"
+                            >
+                              <span>{PROVIDER_TOKEN_HELP[activeProviderInfo.id].linkLabel}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
                           </div>
+
+                          {activeProviderInfo.id === 'custom' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-2">
+                              <input
+                                type="url"
+                                value={customBaseUrl}
+                                onChange={(e) => setCustomBaseUrl(e.target.value)}
+                                placeholder="https://codeberg.org or https://git.company.com"
+                                className="h-9 px-3 text-xs font-mono rounded-md bg-[#F8FAFC] dark:bg-[#13161E] border border-[#CBD5E1] dark:border-[#343E54] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                              />
+                              <select
+                                value={customApiFlavor}
+                                onChange={(e) =>
+                                  setCustomApiFlavor(
+                                    e.target.value as
+                                      | 'gitea'
+                                      | 'forgejo'
+                                      | 'gitlab-self'
+                                      | 'github-enterprise'
+                                  )
+                                }
+                                className="h-9 px-2.5 text-xs rounded-md bg-[#F8FAFC] dark:bg-[#13161E] border border-[#CBD5E1] dark:border-[#343E54] text-slate-900 dark:text-slate-100"
+                              >
+                                <option value="gitea">Gitea API</option>
+                                <option value="forgejo">Forgejo / Codeberg</option>
+                                <option value="gitlab-self">GitLab Self-Managed</option>
+                                <option value="github-enterprise">GitHub Enterprise</option>
+                              </select>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-2">
+                            <input
+                              id={`pat-input-${activeProviderInfo.id}`}
+                              type="password"
+                              autoComplete="off"
+                              value={patInput}
+                              onChange={(e) => setPatInput(e.target.value)}
+                              placeholder={PROVIDER_TOKEN_HELP[activeProviderInfo.id].placeholder}
+                              className="flex-1 h-9 px-3 text-xs font-mono rounded-md bg-[#F8FAFC] dark:bg-[#13161E] border border-[#CBD5E1] dark:border-[#343E54] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!patInput.trim() || savingPat}
+                              className="flex items-center gap-1.5 h-9 px-4 rounded-md text-xs font-semibold bg-teal-600 hover:bg-teal-700 disabled:opacity-45 text-white whitespace-nowrap shrink-0"
+                            >
+                              {savingPat ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5" />
+                              )}
+                              <span>{savingPat ? 'Verifying...' : `Connect ${activeProviderInfo.label}`}</span>
+                            </button>
+                          </div>
+
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                            {PROVIDER_TOKEN_HELP[activeProviderInfo.id].hint}
+                          </p>
+                        </form>
+                      )}
+
+                      {activeProviderInfo.id === 'custom' && activeProviderInfo.connected && (
+                        <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#242B3C] grid grid-cols-2 gap-2 text-[11px]">
                           <div className="p-2.5 rounded bg-[#F8FAFC] dark:bg-[#13161E] border border-[#E2E8F0] dark:border-[#242B3C]">
                             <div className="font-semibold text-slate-800 dark:text-slate-200">
                               Active Server Target
                             </div>
                             <div className="font-mono text-slate-600 dark:text-slate-300 mt-1 truncate">
-                              {activeProviderInfo.baseUrl || 'Not set (configure CUSTOM_GIT_BASE_URL)'}
+                              {activeProviderInfo.baseUrl || 'Configured'}
                             </div>
-                            <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                              Flavor: <span className="font-mono">{activeProviderInfo.apiFlavor || 'gitea'}</span>
+                          </div>
+                          <div className="p-2.5 rounded bg-[#F8FAFC] dark:bg-[#13161E] border border-[#E2E8F0] dark:border-[#242B3C]">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">
+                              API Flavor
+                            </div>
+                            <div className="font-mono text-slate-600 dark:text-slate-300 mt-1">
+                              {activeProviderInfo.apiFlavor || 'gitea'}
                             </div>
                           </div>
                         </div>
                       )}
 
-                      <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#242B3C] text-[11.5px] text-slate-600 dark:text-slate-400 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span>
-                            Register in{' '}
-                            <a
-                              href={activeProviderInfo.developerPortalUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-teal-600 dark:text-teal-400 hover:underline inline-flex items-center gap-0.5"
-                            >
-                              {activeProviderInfo.label} Developer Portal
-                              <ExternalLink className="w-3 h-3" />
-                            </a>{' '}
-                            and set <span className="font-mono">{activeProviderInfo.clientIdEnv}</span> +{' '}
-                            <span className="font-mono">{activeProviderInfo.clientSecretEnv}</span>
-                            {activeProviderInfo.id === 'custom' && (
-                              <>
-                                {' '}
-                                + <span className="font-mono">CUSTOM_GIT_BASE_URL</span>
-                              </>
-                            )}{' '}
-                            in Secrets.
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-slate-500 shrink-0">OAuth Callback URL:</span>
-                          <code className="flex-1 px-2 py-1 rounded bg-[#F8FAFC] dark:bg-[#13161E] border border-[#CBD5E1] dark:border-[#2C3549] font-mono text-[11px] truncate">
-                            {displayCallbackUrl}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => copyText('cb', displayCallbackUrl)}
-                            className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-[#2C3549] hover:bg-slate-200 dark:hover:bg-[#242C3E] text-slate-600 dark:text-slate-300 shrink-0"
-                            title="Copy callback URL"
-                          >
-                            {copiedId === 'cb' ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
+                      {!activeProviderInfo.connected && (
+                        <details className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#242B3C] text-[11.5px] text-slate-600 dark:text-slate-400 group">
+                          <summary className="cursor-pointer select-none list-none flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200">
+                            <span>
+                              Advanced: Self-hosted OAuth App setup
+                              {activeProviderInfo.configured ? ' (Configured)' : ''}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-400 group-open:hidden">
+                              Show
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-400 hidden group-open:inline">
+                              Hide
+                            </span>
+                          </summary>
+                          <div className="mt-2.5 space-y-2.5">
+                            <p className="leading-relaxed">
+                              Only needed if you host your own Gitdrasil web server and want browser OAuth sign-in.
+                              Register an OAuth App in the{' '}
+                              <a
+                                href={activeProviderInfo.developerPortalUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-teal-600 dark:text-teal-400 hover:underline inline-flex items-center gap-0.5"
+                              >
+                                {activeProviderInfo.label} Developer Portal
+                                <ExternalLink className="w-3 h-3" />
+                              </a>{' '}
+                              and provide{' '}
+                              <code className="font-mono text-[11px]">{activeProviderInfo.clientIdEnv}</code> +{' '}
+                              <code className="font-mono text-[11px]">{activeProviderInfo.clientSecretEnv}</code>
+                              {activeProviderInfo.id === 'custom' && (
+                                <>
+                                  {' '}
+                                  + <code className="font-mono text-[11px]">CUSTOM_GIT_BASE_URL</code>
+                                </>
+                              )}{' '}
+                              in your server environment.
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <span className="text-slate-500 shrink-0">Callback URL:</span>
+                              <code className="flex-1 px-2 py-1 rounded bg-[#F8FAFC] dark:bg-[#13161E] border border-[#CBD5E1] dark:border-[#2C3549] font-mono text-[11px] truncate">
+                                {displayCallbackUrl}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => copyText('cb', displayCallbackUrl)}
+                                className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-[#2C3549] hover:bg-slate-200 dark:hover:bg-[#242C3E] text-slate-600 dark:text-slate-300 shrink-0"
+                                title="Copy callback URL"
+                              >
+                                {copiedId === 'cb' ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </details>
+                      )}
                     </div>
 
                     {/* Direct Clone Input */}
@@ -1470,10 +1689,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={cloningSpec !== null}
-                                  onClick={() => handleClone(activeProviderInfo.id, r.fullName)}
+                                  onClick={() => handleClone(activeProviderInfo.id, r.fullName, r.cloneUrl)}
                                   className="px-2.5 py-1 rounded text-xs font-medium bg-teal-600/14 text-teal-700 dark:text-teal-300 hover:bg-teal-600 hover:text-white transition-colors shrink-0"
                                 >
-                                  Open
+                                  {isDesktop || runtimeInfo?.isTauri ? 'Clone' : 'Open'}
                                 </button>
                               </div>
                             ))}
@@ -1484,59 +1703,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 )
               )}
-
-              {/* Environment & Secrets Variables Reference Matrix */}
-              <div className="pt-6 border-t border-[#E2E8F0] dark:border-[#242B3C] space-y-3">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Environment &amp; Desktop Secret Variables
-                  </h3>
-                  <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Live server status for all OAuth and AI environment variables. In web mode configure these in{' '}
-                    <span className="font-medium text-slate-700 dark:text-slate-300">Settings &gt; Secrets</span>; in Tauri desktop builds place them in{' '}
-                    <span className="font-mono">.env</span> or your OS Keychain.
-                  </p>
-                </div>
-
-                <div className="border border-[#CBD5E1] dark:border-[#2A3245] rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-[#F1F5F9] dark:bg-[#191E2A] text-[11px] font-semibold text-slate-600 dark:text-slate-400 border-b border-[#CBD5E1] dark:border-[#2A3245]">
-                      <tr>
-                        <th className="py-2 px-3">Variable</th>
-                        <th className="py-2 px-3">Service</th>
-                        <th className="py-2 px-3">Purpose</th>
-                        <th className="py-2 px-3 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#242B3C] bg-white dark:bg-[#151924]">
-                      {envVarRows.map((row) => (
-                        <tr key={row.variable}>
-                          <td className="py-2 px-3 font-mono text-[11.5px] text-slate-900 dark:text-slate-100">
-                            {row.variable}
-                          </td>
-                          <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
-                            {row.provider}
-                          </td>
-                          <td className="py-2 px-3 text-slate-500 dark:text-slate-400">
-                            {row.purpose}
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono text-[11px]">
-                            <span
-                              className={
-                                row.configured
-                                  ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                                  : 'text-slate-400 dark:text-slate-500'
-                              }
-                            >
-                              {row.configured ? 'Configured' : 'Not set'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </>
           )}
 

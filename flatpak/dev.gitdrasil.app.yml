@@ -24,9 +24,29 @@ modules:
       - install -Dm644 dev.gitdrasil.app.desktop /app/share/applications/dev.gitdrasil.app.desktop
       - install -Dm644 dev.gitdrasil.app.metainfo.xml /app/share/metainfo/dev.gitdrasil.app.metainfo.xml
       - install -Dm644 icon-32.png /app/share/icons/hicolor/32x32/apps/dev.gitdrasil.app.png
+      - install -Dm644 icon-64.png /app/share/icons/hicolor/64x64/apps/dev.gitdrasil.app.png
       - install -Dm644 icon-128.png /app/share/icons/hicolor/128x128/apps/dev.gitdrasil.app.png
       - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/dev.gitdrasil.app.png
       - install -Dm644 icon-512.png /app/share/icons/hicolor/512x512/apps/dev.gitdrasil.app.png
+      - install -Dm644 icon-scalable.svg /app/share/icons/hicolor/scalable/apps/dev.gitdrasil.app.svg
+      - |
+        if command -v appstreamcli >/dev/null 2>&1; then
+          appstreamcli compose \
+            --no-partial-urls \
+            --prefix=/ \
+            --origin=flatpak \
+            --result-root=/app \
+            --data-dir=/app/share/app-info/xmls \
+            --icons-dir=/app/share/app-info/icons/flatpak \
+            --components=dev.gitdrasil.app \
+            /app || true
+        fi
+        if [ ! -f /app/share/app-info/icons/flatpak/64x64/dev.gitdrasil.app.png ]; then
+          install -Dm644 icon-64.png /app/share/app-info/icons/flatpak/64x64/dev.gitdrasil.app.png
+        fi
+        if [ ! -f /app/share/app-info/icons/flatpak/128x128/dev.gitdrasil.app.png ]; then
+          install -Dm644 icon-128.png /app/share/app-info/icons/flatpak/128x128/dev.gitdrasil.app.png
+        fi
     sources:
       - type: file
         path: ../src-tauri/target/release/gitdrasil
@@ -38,6 +58,9 @@ modules:
         path: ../src-tauri/icons/32x32.png
         dest-filename: icon-32.png
       - type: file
+        path: ../src-tauri/icons/64x64.png
+        dest-filename: icon-64.png
+      - type: file
         path: ../src-tauri/icons/128x128.png
         dest-filename: icon-128.png
       - type: file
@@ -46,3 +69,6 @@ modules:
       - type: file
         path: ../src-tauri/icons/icon.png
         dest-filename: icon-512.png
+      - type: file
+        path: ../src-tauri/icons/gitdrasil.svg
+        dest-filename: icon-scalable.svg

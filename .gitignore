@@ -6,6 +6,8 @@ pages-dist/
 flatpak-build/
 flatpak-repo/
 coverage/
+playwright-report/
+test-results/
 .DS_Store
 *.log
 .env*

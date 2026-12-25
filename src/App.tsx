@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, lazy, type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import {
   abortMerge,
@@ -86,7 +86,7 @@ import {
   resolveActiveTemplate,
   resolveEffectivePalette,
 } from './lib/themeTemplates';
-import type { SettingsTabId } from './components/SettingsView';
+import { SettingsView, type SettingsTabId } from './components/SettingsView';
 import { buildCommitGraph, getHeadCommitId } from './git/graphLayout';
 import {
   createBlankRepo,
@@ -114,10 +114,7 @@ import {
   RepoManagerModal,
 } from './components/Modals';
 
-// Code-split heavy secondary views out of the initial JS bundle
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
+// Code-split heavy secondary modals/views out of the initial JS bundle
 const FileHistoryView = lazy(() =>
   import('./components/FileHistoryView').then((m) => ({ default: m.FileHistoryView }))
 );
@@ -133,6 +130,41 @@ const LazyPanelFallback = () => (
     Loading view…
   </div>
 );
+
+class PanelErrorBoundary extends Component<
+  { children: ReactNode; onReset?: () => void },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-[var(--surface-canvas)] text-center">
+          <div className="text-sm font-semibold text-rose-500">Unable to load view</div>
+          <p className="text-xs text-[var(--text-muted)] max-w-md font-mono break-words">
+            {this.state.error.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onReset?.();
+            }}
+            className="h-8 px-4 rounded-md text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white"
+          >
+            Return to Workspace
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface ToastState {
   id: number;
@@ -1558,18 +1590,27 @@ export default function App() {
       {/* Full-Viewport Preferences View OR Welcome New Tab OR Main 3-Pane Git Workbench */}
       {settingsView.open ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <Suspense fallback={<LazyPanelFallback />}>
+          <PanelErrorBoundary
+            onReset={() => setSettingsView((prev) => ({ ...prev, open: false }))}
+          >
             <SettingsView
               key={`${settingsView.tab}-${settingsView.integrationSubTab ?? ''}`}
               initialTab={settingsView.tab}
               initialIntegrationSubTab={settingsView.integrationSubTab}
               activeRepoName={activeRepo?.name ?? 'No repository open'}
+              isDesktop={isDesktop}
+              defaultCloneDir={
+                desktopHomeDir && settings.defaultCloneDir === '~/Projects'
+                  ? `${desktopHomeDir}/Projects`
+                  : settings.defaultCloneDir
+              }
               settings={settings}
               onUpdateSettings={updateSettings}
               onResetSettings={() => {
                 updateSettings(DEFAULT_SETTINGS);
                 showToast('Restored default preferences');
               }}
+              onCloneNativeRepo={handleCloneNativeRepo}
               onClonedRepo={(newRepo) => {
                 setRepos((prev) => [...prev, newRepo]);
                 handleSelectRepo(newRepo.id);
@@ -1577,7 +1618,7 @@ export default function App() {
               onNotify={showToast}
               onExit={() => setSettingsView((prev) => ({ ...prev, open: false }))}
             />
-          </Suspense>
+          </PanelErrorBoundary>
         </div>
       ) : !activeRepo ? (
         <WelcomeView

@@ -216,6 +216,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             </button>
           </div>
           <textarea
+            aria-label={`Edit ${request.path}`}
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
             spellCheck={false}

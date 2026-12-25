@@ -24,6 +24,7 @@ import {
   GitProviderId,
   ProviderStatusInfo,
   RemoteRepoSummary,
+  buildAuthenticatedCloneUrl,
   cloneRemoteRepo,
   fetchAuthStatus,
   fetchProviderRepos,
@@ -517,7 +518,19 @@ export const RepoManagerModal: React.FC<{
     setErrorMsg('');
     try {
       if (isDesktop) {
-        await onCloneNativeRepo(normalizedCloneUrl, cloneDestDir.trim() || '~/Projects', {
+        const inferredProvider: GitProviderId | undefined =
+          activeProviderOpt.apiProvider ??
+          (normalizedCloneUrl.includes('github.com')
+            ? 'github'
+            : normalizedCloneUrl.includes('gitlab.com')
+              ? 'gitlab'
+              : normalizedCloneUrl.includes('bitbucket.org')
+                ? 'bitbucket'
+                : undefined);
+        const cloneUrlWithAuth = inferredProvider
+          ? buildAuthenticatedCloneUrl(inferredProvider, normalizedCloneUrl)
+          : normalizedCloneUrl;
+        await onCloneNativeRepo(cloneUrlWithAuth, cloneDestDir.trim() || '~/Projects', {
           shallow: shallowClone,
           sparse: sparseCheckout,
         });

@@ -20,8 +20,8 @@
     <a href="./LICENSE">
       <img src="https://img.shields.io/badge/license-MPL--2.0-0ea5e9?style=flat-square" alt="License: MPL-2.0" />
     </a>
-    <a href="https://github.com/cesare-montresor/Gitdrasil/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/cesare-montresor/Gitdrasil/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
+    <a href="https://github.com/cesare-montresor/Gitdrasil/actions/workflows/main.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/cesare-montresor/Gitdrasil/main.yml?branch=main&style=flat-square&label=CI%20%26%20Release" alt="CI & Release Status" />
     </a>
     <a href="https://cesare-montresor.github.io/Gitdrasil/demo/">
       <img src="https://img.shields.io/badge/web%20demo-live-14b8a6?style=flat-square" alt="Live Web Demo" />
@@ -127,7 +127,7 @@ Gitdrasil/
 ├── vscode-extension/         # Standalone VS Code sidebar extension (.vsix)
 ├── flatpak/                  # Linux Flatpak manifest & AppStream metainfo
 ├── scripts/                  # Version sync, package manifests & GitHub Pages generator
-└── .github/workflows/        # CI, GitHub Pages deployment & incremental release pipeline
+└── .github/workflows/        # Single unified main.yml (CI, version-bump releases & Pages)
 ```
 
 ---
@@ -167,21 +167,22 @@ npm run package
 
 ## Release Process
 
-Releases are driven by the root `VERSION` file and `CHANGELOG.md` via `.github/workflows/release.yml` on pushes to the `release` branch:
+Everything runs through a single unified workflow (`.github/workflows/main.yml`) on `main`:
+
+- **Pull requests** run full CI checks (manifest verification, lint, tests, web build, Rust `cargo check`, VS Code extension build).
+- **Normal pushes to `main`** run CI and redeploy the GitHub Pages site, docs, and web demo.
+- **Version bumps on `main`** automatically unleash the full desktop build matrix, VS Code `.vsix` build, Git tag, GitHub Release with `SHA256SUMS.txt` & package manifests (`Homebrew`, `AUR`, `Winget`), marketplace publishing, and GitHub Pages update.
 
 ```bash
 # 1. Bump VERSION and document changes in CHANGELOG.md
 npm run version:sync
 npm run version:verify
 
-# 2. Commit and push/merge to the release branch
+# 2. Commit and push directly to main
 git add VERSION CHANGELOG.md package.json src-tauri/ vscode-extension/ flatpak/
 git commit -m "chore(release): prepare v0.3.1"
-git checkout -B release
-git push origin release
+git push origin main
 ```
-
-The release pipeline inspects existing Git tags and GitHub Release assets first, builds only missing platform installers, generates checksums and package manifests (`Homebrew`, `AUR`, `Winget`), publishes extensions, and updates the GitHub Pages portal.
 
 ---
 

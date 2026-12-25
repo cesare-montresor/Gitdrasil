@@ -22,11 +22,260 @@ export interface ProviderStatusInfo {
   baseUrl?: string | null;
   apiFlavor?: string | null;
   supportsSshKeyApi?: boolean;
+  authMode?: 'oauth' | 'pat' | null;
 }
 
 export interface AuthStatusResponse {
   callbackUrl: string;
   providers: ProviderStatusInfo[];
+  backendAvailable?: boolean;
+}
+
+export interface DirectProviderSession {
+  provider: GitProviderId;
+  token: string;
+  username: string;
+  name: string;
+  email: string;
+  avatarUrl?: string;
+  baseUrl?: string;
+  apiFlavor?: string;
+}
+
+const DIRECT_SESSIONS_KEY = 'gitdrasil_direct_provider_sessions_v1';
+
+const DEFAULT_PROVIDER_CATALOG: ProviderStatusInfo[] = [
+  {
+    id: 'github',
+    label: 'GitHub',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'GITHUB_CLIENT_ID',
+    clientSecretEnv: 'GITHUB_CLIENT_SECRET',
+    developerPortalUrl: 'https://github.com/settings/developers',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+  {
+    id: 'gitlab',
+    label: 'GitLab',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'GITLAB_CLIENT_ID',
+    clientSecretEnv: 'GITLAB_CLIENT_SECRET',
+    developerPortalUrl: 'https://gitlab.com/-/user_settings/applications',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+  {
+    id: 'bitbucket',
+    label: 'Bitbucket',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'BITBUCKET_CLIENT_ID',
+    clientSecretEnv: 'BITBUCKET_CLIENT_SECRET',
+    developerPortalUrl: 'https://bitbucket.org/account/settings/app-authorizations/',
+    supportsSshKeyApi: false,
+    authMode: null,
+  },
+  {
+    id: 'custom',
+    label: 'Self-Hosted / OAuth2',
+    configured: false,
+    connected: false,
+    user: null,
+    clientIdEnv: 'CUSTOM_GIT_CLIENT_ID',
+    clientSecretEnv: 'CUSTOM_GIT_CLIENT_SECRET',
+    developerPortalUrl: 'https://docs.gitea.com/development/oauth2-provider',
+    baseUrl: null,
+    apiFlavor: 'gitea',
+    supportsSshKeyApi: true,
+    authMode: null,
+  },
+];
+
+const DEFAULT_AI_BACKENDS: AiBackendStatus[] = [
+  { id: 'gemini', label: 'Google Gemini', model: 'gemini-2.5-flash', configured: false, envVar: 'GEMINI_API_KEY' },
+  { id: 'openai', label: 'OpenAI', model: 'gpt-4o-mini', configured: false, envVar: 'OPENAI_API_KEY' },
+  { id: 'anthropic', label: 'Anthropic Claude', model: 'claude-3-5-haiku', configured: false, envVar: 'ANTHROPIC_API_KEY' },
+];
+
+export function loadDirectProviderSessions(): Partial<Record<GitProviderId, DirectProviderSession>> {
+  try {
+    const raw = localStorage.getItem(DIRECT_SESSIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<Record<GitProviderId, DirectProviderSession>>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDirectProviderSessions(
+  sessions: Partial<Record<GitProviderId, DirectProviderSession>>
+): void {
+  try {
+    localStorage.setItem(DIRECT_SESSIONS_KEY, JSON.stringify(sessions));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getDirectProviderSession(provider: GitProviderId): DirectProviderSession | null {
+  return loadDirectProviderSessions()[provider] ?? null;
+}
+
+export function buildAuthenticatedCloneUrl(
+  provider: GitProviderId,
+  cloneUrl: string
+): string {
+  const session = getDirectProviderSession(provider);
+  if (!session || !session.token || !cloneUrl.startsWith('https://')) {
+    return cloneUrl;
+  }
+  try {
+    const parsed = new URL(cloneUrl);
+    if (provider === 'github') {
+      parsed.username = 'x-access-token';
+      parsed.password = session.token;
+    } else if (provider === 'gitlab' || session.apiFlavor === 'gitlab-self') {
+      parsed.username = 'oauth2';
+      parsed.password = session.token;
+    } else if (provider === 'bitbucket') {
+      const colonIdx = session.token.indexOf(':');
+      if (colonIdx > 0) {
+        parsed.username = session.token.slice(0, colonIdx);
+        parsed.password = session.token.slice(colonIdx + 1);
+      } else {
+        parsed.username = 'x-token-auth';
+        parsed.password = session.token;
+      }
+    } else {
+      parsed.username = session.username || 'git';
+      parsed.password = session.token;
+    }
+    return parsed.toString();
+  } catch {
+    return cloneUrl;
+  }
+}
+
+function getDirectHeaders(
+  provider: GitProviderId,
+  token: string,
+  apiFlavor?: string
+): Record<string, string> {
+  if (provider === 'github' || apiFlavor === 'github-enterprise') {
+    return {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+    };
+  }
+  if (provider === 'gitlab' || apiFlavor === 'gitlab-self') {
+    return {
+      'PRIVATE-TOKEN': token,
+      Accept: 'application/json',
+    };
+  }
+  if (provider === 'bitbucket') {
+    if (token.includes(':')) {
+      return {
+        Authorization: `Basic ${btoa(token)}`,
+        Accept: 'application/json',
+      };
+    }
+    return {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    };
+  }
+  return {
+    Authorization: `token ${token}`,
+    Accept: 'application/json',
+  };
+}
+
+function normalizeBaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+export async function connectProviderWithToken(
+  provider: GitProviderId,
+  rawToken: string,
+  options?: { baseUrl?: string; apiFlavor?: string }
+): Promise<DirectProviderSession> {
+  const token = rawToken.trim();
+  if (!token) {
+    throw new Error('Please paste a Personal Access Token.');
+  }
+
+  let baseUrl = '';
+  let apiFlavor = options?.apiFlavor || 'gitea';
+  let userUrl = '';
+
+  if (provider === 'github') {
+    userUrl = 'https://api.github.com/user';
+  } else if (provider === 'gitlab') {
+    userUrl = 'https://gitlab.com/api/v4/user';
+  } else if (provider === 'bitbucket') {
+    userUrl = 'https://api.bitbucket.org/2.0/user';
+  } else {
+    baseUrl = normalizeBaseUrl(options?.baseUrl);
+    if (!baseUrl) {
+      throw new Error('Please enter your self-hosted Git server URL (e.g. https://codeberg.org).');
+    }
+    if (apiFlavor === 'gitlab-self') {
+      userUrl = `${baseUrl}/api/v4/user`;
+    } else if (apiFlavor === 'github-enterprise') {
+      userUrl = `${baseUrl}/api/v3/user`;
+    } else {
+      userUrl = `${baseUrl}/api/v1/user`;
+    }
+  }
+
+  const resp = await fetch(userUrl, {
+    headers: getDirectHeaders(provider, token, apiFlavor),
+  });
+  if (!resp.ok) {
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error(`Authentication rejected (${resp.status}). Verify your token and required scopes.`);
+    }
+    throw new Error(`Provider API returned HTTP ${resp.status}.`);
+  }
+
+  const raw = (await resp.json()) as Record<string, unknown>;
+  const username = String(
+    raw.login ?? raw.username ?? raw.nickname ?? raw.account_id ?? 'user'
+  );
+  const name = String(raw.name ?? raw.full_name ?? raw.display_name ?? username);
+  const email = String(raw.email ?? '');
+  const avatarUrl =
+    typeof raw.avatar_url === 'string'
+      ? raw.avatar_url
+      : typeof (raw.links as { avatar?: { href?: string } } | undefined)?.avatar?.href === 'string'
+        ? (raw.links as { avatar: { href: string } }).avatar.href
+        : undefined;
+
+  const session: DirectProviderSession = {
+    provider,
+    token,
+    username,
+    name,
+    email,
+    avatarUrl,
+    baseUrl: baseUrl || undefined,
+    apiFlavor: provider === 'custom' ? apiFlavor : undefined,
+  };
+
+  const all = loadDirectProviderSessions();
+  all[provider] = session;
+  saveDirectProviderSessions(all);
+  return session;
 }
 
 export interface RemoteRepoSummary {
@@ -124,7 +373,48 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
-  return apiJson<AuthStatusResponse>('/api/auth/status');
+  const directSessions = loadDirectProviderSessions();
+  const mergeDirect = (
+    providers: ProviderStatusInfo[],
+    callbackUrl: string,
+    backendAvailable: boolean
+  ): AuthStatusResponse => ({
+    callbackUrl,
+    backendAvailable,
+    providers: providers.map((p) => {
+      if (p.connected) {
+        return { ...p, authMode: 'oauth' as const };
+      }
+      const direct = directSessions[p.id];
+      if (direct) {
+        return {
+          ...p,
+          connected: true,
+          authMode: 'pat' as const,
+          baseUrl: direct.baseUrl ?? p.baseUrl ?? null,
+          apiFlavor: direct.apiFlavor ?? p.apiFlavor ?? null,
+          user: {
+            username: direct.username,
+            name: direct.name,
+            email: direct.email,
+            avatarUrl: direct.avatarUrl,
+          },
+        };
+      }
+      return { ...p, authMode: null };
+    }),
+  });
+
+  try {
+    const server = await apiJson<AuthStatusResponse>('/api/auth/status');
+    return mergeDirect(server.providers, server.callbackUrl, true);
+  } catch {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost:3000';
+    return mergeDirect(DEFAULT_PROVIDER_CATALOG, `${origin}/auth/callback`, false);
+  }
 }
 
 export async function fetchProviderOAuthUrl(provider: GitProviderId): Promise<{ url: string }> {
@@ -132,13 +422,129 @@ export async function fetchProviderOAuthUrl(provider: GitProviderId): Promise<{ 
 }
 
 export async function disconnectProvider(provider: GitProviderId): Promise<void> {
-  await apiJson(`/api/auth/${provider}/logout`, { method: 'POST' });
+  const all = loadDirectProviderSessions();
+  if (all[provider]) {
+    delete all[provider];
+    saveDirectProviderSessions(all);
+  }
+  try {
+    await apiJson(`/api/auth/${provider}/logout`, { method: 'POST' });
+  } catch {
+    // Expected in desktop / static web mode without backend server
+  }
 }
 
 export async function fetchProviderRepos(
   provider: GitProviderId,
   query = ''
 ): Promise<RemoteRepoSummary[]> {
+  const direct = getDirectProviderSession(provider);
+  if (direct) {
+    const headers = getDirectHeaders(provider, direct.token, direct.apiFlavor);
+    const q = query.trim().toLowerCase();
+    let repos: RemoteRepoSummary[] = [];
+
+    if (provider === 'github' || direct.apiFlavor === 'github-enterprise') {
+      const apiBase =
+        provider === 'github' ? 'https://api.github.com' : `${direct.baseUrl}/api/v3`;
+      const resp = await fetch(
+        `${apiBase}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
+        { headers }
+      );
+      if (!resp.ok) throw new Error(`GitHub API error (${resp.status})`);
+      const list = (await resp.json()) as Array<Record<string, unknown>>;
+      repos = list.map((r) => ({
+        id: String(r.id),
+        provider,
+        fullName: String(r.full_name ?? r.name ?? ''),
+        name: String(r.name ?? ''),
+        owner: String((r.owner as { login?: string } | undefined)?.login ?? ''),
+        description: String(r.description ?? ''),
+        isPrivate: Boolean(r.private),
+        defaultBranch: String(r.default_branch ?? 'main'),
+        cloneUrl: String(r.clone_url ?? ''),
+        htmlUrl: String(r.html_url ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+        language: typeof r.language === 'string' ? r.language : undefined,
+      }));
+    } else if (provider === 'gitlab' || direct.apiFlavor === 'gitlab-self') {
+      const apiBase =
+        provider === 'gitlab' ? 'https://gitlab.com/api/v4' : `${direct.baseUrl}/api/v4`;
+      const resp = await fetch(
+        `${apiBase}/projects?membership=true&simple=false&order_by=last_activity_at&per_page=100`,
+        { headers }
+      );
+      if (!resp.ok) throw new Error(`GitLab API error (${resp.status})`);
+      const list = (await resp.json()) as Array<Record<string, unknown>>;
+      repos = list.map((r) => ({
+        id: String(r.id),
+        provider,
+        fullName: String(r.path_with_namespace ?? r.name ?? ''),
+        name: String(r.name ?? ''),
+        owner: String((r.namespace as { full_path?: string } | undefined)?.full_path ?? ''),
+        description: String(r.description ?? ''),
+        isPrivate: r.visibility !== 'public',
+        defaultBranch: String(r.default_branch ?? 'main'),
+        cloneUrl: String(r.http_url_to_repo ?? ''),
+        htmlUrl: String(r.web_url ?? ''),
+        updatedAt: String(r.last_activity_at ?? ''),
+      }));
+    } else if (provider === 'bitbucket') {
+      const resp = await fetch(
+        'https://api.bitbucket.org/2.0/repositories?role=member&sort=-updated_on&pagelen=100',
+        { headers }
+      );
+      if (!resp.ok) throw new Error(`Bitbucket API error (${resp.status})`);
+      const data = (await resp.json()) as { values?: Array<Record<string, unknown>> };
+      repos = (data.values ?? []).map((r) => {
+        const links = r.links as {
+          clone?: Array<{ name?: string; href?: string }>;
+          html?: { href?: string };
+        } | undefined;
+        const httpsClone = links?.clone?.find((c) => c.name === 'https')?.href ?? '';
+        return {
+          id: String(r.uuid ?? r.full_name ?? ''),
+          provider,
+          fullName: String(r.full_name ?? r.slug ?? ''),
+          name: String(r.name ?? r.slug ?? ''),
+          owner: String((r.workspace as { slug?: string } | undefined)?.slug ?? ''),
+          description: String(r.description ?? ''),
+          isPrivate: Boolean(r.is_private),
+          defaultBranch: String((r.mainbranch as { name?: string } | undefined)?.name ?? 'main'),
+          cloneUrl: httpsClone,
+          htmlUrl: links?.html?.href ?? '',
+          updatedAt: String(r.updated_on ?? ''),
+          language: typeof r.language === 'string' ? r.language : undefined,
+        };
+      });
+    } else {
+      const resp = await fetch(`${direct.baseUrl}/api/v1/user/repos?limit=100`, { headers });
+      if (!resp.ok) throw new Error(`Server API error (${resp.status})`);
+      const list = (await resp.json()) as Array<Record<string, unknown>>;
+      repos = list.map((r) => ({
+        id: String(r.id),
+        provider,
+        fullName: String(r.full_name ?? r.name ?? ''),
+        name: String(r.name ?? ''),
+        owner: String((r.owner as { login?: string; username?: string } | undefined)?.login ?? ''),
+        description: String(r.description ?? ''),
+        isPrivate: Boolean(r.private),
+        defaultBranch: String(r.default_branch ?? 'main'),
+        cloneUrl: String(r.clone_url ?? ''),
+        htmlUrl: String(r.html_url ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      }));
+    }
+
+    return q
+      ? repos.filter(
+          (r) =>
+            r.fullName.toLowerCase().includes(q) ||
+            r.description.toLowerCase().includes(q)
+        )
+      : repos;
+  }
+
   const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
   const data = await apiJson<{ repos: RemoteRepoSummary[] }>(
     `/api/providers/${provider}/repos${qs}`
@@ -146,18 +552,155 @@ export async function fetchProviderRepos(
   return data.repos;
 }
 
+function parseOwnerRepoSpec(spec: string): { owner: string; repo: string } | null {
+  const cleaned = spec.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const urlMatch = cleaned.match(/^https?:\/\/[^/]+\/([^/]+)\/([^/]+)$/i);
+  if (urlMatch) return { owner: urlMatch[1], repo: urlMatch[2] };
+  const sshMatch = cleaned.match(/^git@[^:]+:([^/]+)\/([^/]+)$/i);
+  if (sshMatch) return { owner: sshMatch[1], repo: sshMatch[2] };
+  const shortMatch = cleaned.match(/^([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)$/);
+  if (shortMatch) return { owner: shortMatch[1], repo: shortMatch[2] };
+  return null;
+}
+
+async function cloneGitHubDirectly(
+  repoSpec: string,
+  token?: string
+): Promise<ClonedRepoPayload> {
+  const parsed = parseOwnerRepoSpec(repoSpec);
+  if (!parsed) {
+    throw new Error('Enter a GitHub repository as owner/repo or https://github.com/owner/repo.');
+  }
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const base = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
+  const repoResp = await fetch(base, { headers });
+  if (!repoResp.ok) {
+    throw new Error(
+      repoResp.status === 404
+        ? `Repository "${parsed.owner}/${parsed.repo}" not found (connect a GitHub token for private repos).`
+        : `GitHub API returned HTTP ${repoResp.status}.`
+    );
+  }
+  const meta = (await repoResp.json()) as Record<string, unknown>;
+  const defaultBranch = String(meta.default_branch ?? 'main');
+
+  const [commitsResp, branchesResp, tagsResp, pullsResp, treeResp] = await Promise.all([
+    fetch(`${base}/commits?per_page=40`, { headers }),
+    fetch(`${base}/branches?per_page=30`, { headers }),
+    fetch(`${base}/tags?per_page=20`, { headers }),
+    fetch(`${base}/pulls?state=open&per_page=15`, { headers }),
+    fetch(`${base}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`, { headers }),
+  ]);
+
+  const rawCommits = commitsResp.ok ? ((await commitsResp.json()) as Array<Record<string, unknown>>) : [];
+  const rawBranches = branchesResp.ok ? ((await branchesResp.json()) as Array<Record<string, unknown>>) : [];
+  const rawTags = tagsResp.ok ? ((await tagsResp.json()) as Array<Record<string, unknown>>) : [];
+  const rawPulls = pullsResp.ok ? ((await pullsResp.json()) as Array<Record<string, unknown>>) : [];
+  const rawTree = treeResp.ok
+    ? ((await treeResp.json()) as { tree?: Array<{ path: string; type: string; size?: number }> })
+    : { tree: [] };
+
+  const headFiles: Record<string, string> = {};
+  const textCandidates = (rawTree.tree ?? [])
+    .filter((f) => f.type === 'blob' && (f.size ?? 0) < 120_000)
+    .slice(0, 14);
+
+  await Promise.all(
+    textCandidates.map(async (entry) => {
+      try {
+        const fileResp = await fetch(
+          `${base}/contents/${entry.path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(defaultBranch)}`,
+          { headers }
+        );
+        if (!fileResp.ok) return;
+        const fileData = (await fileResp.json()) as { content?: string; encoding?: string };
+        if (fileData.content && fileData.encoding === 'base64') {
+          headFiles[entry.path] = atob(fileData.content.replace(/\n/g, ''));
+        }
+      } catch {
+        // skip binary/unreadable file
+      }
+    })
+  );
+
+  if (Object.keys(headFiles).length === 0) {
+    headFiles['README.md'] = `# ${String(meta.name ?? parsed.repo)}\n\n${String(meta.description ?? '')}\n`;
+  }
+
+  return {
+    provider: 'github',
+    fullName: String(meta.full_name ?? `${parsed.owner}/${parsed.repo}`),
+    name: String(meta.name ?? parsed.repo),
+    description: String(meta.description ?? ''),
+    remoteUrl: String(meta.clone_url ?? `https://github.com/${parsed.owner}/${parsed.repo}.git`),
+    defaultBranch,
+    isPrivate: Boolean(meta.private),
+    commits: rawCommits.map((c) => {
+      const sha = String(c.sha ?? '');
+      const commitObj = (c.commit ?? {}) as Record<string, unknown>;
+      const authorObj = (commitObj.author ?? {}) as Record<string, unknown>;
+      const msg = String(commitObj.message ?? '');
+      const [summary, ...rest] = msg.split('\n');
+      return {
+        id: sha,
+        shortId: sha.slice(0, 7),
+        summary: summary || 'Commit',
+        body: rest.join('\n').trim(),
+        authorName: String(authorObj.name ?? 'Contributor'),
+        authorEmail: String(authorObj.email ?? ''),
+        timestamp: authorObj.date ? Date.parse(String(authorObj.date)) : Date.now(),
+        parents: Array.isArray(c.parents)
+          ? (c.parents as Array<{ sha?: string }>).map((p) => String(p.sha ?? '')).filter(Boolean)
+          : [],
+      };
+    }),
+    branches: rawBranches.map((b) => ({
+      name: String(b.name ?? ''),
+      commitId: String((b.commit as { sha?: string } | undefined)?.sha ?? ''),
+    })),
+    tags: rawTags.map((t) => ({
+      name: String(t.name ?? ''),
+      commitId: String((t.commit as { sha?: string } | undefined)?.sha ?? ''),
+    })),
+    pullRequests: rawPulls.map((pr) => ({
+      id: Number(pr.number ?? 0),
+      title: String(pr.title ?? ''),
+      description: String(pr.body ?? ''),
+      sourceBranch: String((pr.head as { ref?: string } | undefined)?.ref ?? ''),
+      targetBranch: String((pr.base as { ref?: string } | undefined)?.ref ?? defaultBranch),
+      authorName: String((pr.user as { login?: string } | undefined)?.login ?? 'Contributor'),
+      createdAt: pr.created_at ? Date.parse(String(pr.created_at)) : Date.now(),
+    })),
+    headFiles,
+  };
+}
+
 export async function cloneRemoteRepo(
   provider: GitProviderId,
   repoSpec: string
 ): Promise<ClonedRepoPayload> {
-  const data = await apiJson<{ repository: ClonedRepoPayload }>(
-    `/api/providers/${provider}/clone`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ repoSpec }),
+  const direct = getDirectProviderSession(provider);
+  if (direct && provider === 'github') {
+    return cloneGitHubDirectly(repoSpec, direct.token);
+  }
+  try {
+    const data = await apiJson<{ repository: ClonedRepoPayload }>(
+      `/api/providers/${provider}/clone`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ repoSpec }),
+      }
+    );
+    return data.repository;
+  } catch (err) {
+    if (provider === 'github') {
+      return cloneGitHubDirectly(repoSpec, direct?.token);
     }
-  );
-  return data.repository;
+    throw err;
+  }
 }
 
 export interface GeneratedSshKeypairResponse {
@@ -189,6 +732,34 @@ export async function requestGenerateSshKeypair(
 export async function fetchProviderSshKeys(
   provider: GitProviderId
 ): Promise<ProviderSshKeySummary[]> {
+  const direct = getDirectProviderSession(provider);
+  if (direct) {
+    const headers = getDirectHeaders(provider, direct.token, direct.apiFlavor);
+    let url = '';
+    if (provider === 'github') url = 'https://api.github.com/user/keys';
+    else if (provider === 'gitlab') url = 'https://gitlab.com/api/v4/user/keys';
+    else if (provider === 'custom' && direct.baseUrl) {
+      url =
+        direct.apiFlavor === 'gitlab-self'
+          ? `${direct.baseUrl}/api/v4/user/keys`
+          : direct.apiFlavor === 'github-enterprise'
+            ? `${direct.baseUrl}/api/v3/user/keys`
+            : `${direct.baseUrl}/api/v1/user/keys`;
+    }
+    if (url) {
+      const resp = await fetch(url, { headers });
+      if (!resp.ok) throw new Error(`Unable to fetch SSH keys (${resp.status})`);
+      const list = (await resp.json()) as Array<Record<string, unknown>>;
+      return list.map((k) => ({
+        id: String(k.id ?? ''),
+        title: String(k.title ?? 'SSH Key'),
+        keyPreview: String(k.key ?? '').slice(0, 48),
+        fingerprint: typeof k.fingerprint === 'string' ? k.fingerprint : undefined,
+        createdAt: typeof k.created_at === 'string' ? k.created_at : undefined,
+      }));
+    }
+  }
+
   const data = await apiJson<{ keys: ProviderSshKeySummary[] }>(
     `/api/providers/${provider}/ssh-keys`
   );
@@ -200,6 +771,43 @@ export async function uploadProviderSshKey(
   title: string,
   publicKey: string
 ): Promise<ProviderSshKeySummary> {
+  const direct = getDirectProviderSession(provider);
+  if (direct) {
+    const headers = {
+      ...getDirectHeaders(provider, direct.token, direct.apiFlavor),
+      'Content-Type': 'application/json',
+    };
+    let url = '';
+    if (provider === 'github') url = 'https://api.github.com/user/keys';
+    else if (provider === 'gitlab') url = 'https://gitlab.com/api/v4/user/keys';
+    else if (provider === 'custom' && direct.baseUrl) {
+      url =
+        direct.apiFlavor === 'gitlab-self'
+          ? `${direct.baseUrl}/api/v4/user/keys`
+          : direct.apiFlavor === 'github-enterprise'
+            ? `${direct.baseUrl}/api/v3/user/keys`
+            : `${direct.baseUrl}/api/v1/user/keys`;
+    }
+    if (url) {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title, key: publicKey }),
+      });
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as { message?: string };
+        throw new Error(errBody.message || `SSH key upload failed (${resp.status})`);
+      }
+      const created = (await resp.json()) as Record<string, unknown>;
+      return {
+        id: String(created.id ?? Date.now()),
+        title: String(created.title ?? title),
+        keyPreview: String(created.key ?? publicKey).slice(0, 48),
+        createdAt: typeof created.created_at === 'string' ? created.created_at : undefined,
+      };
+    }
+  }
+
   const data = await apiJson<{ key: ProviderSshKeySummary }>(
     `/api/providers/${provider}/ssh-keys`,
     {
@@ -330,8 +938,12 @@ export async function fetchLatestRelease(repo?: string): Promise<LatestReleaseRe
 }
 
 export async function fetchAiBackends(): Promise<AiBackendStatus[]> {
-  const data = await apiJson<{ backends: AiBackendStatus[] }>('/api/ai/status');
-  return data.backends;
+  try {
+    const data = await apiJson<{ backends: AiBackendStatus[] }>('/api/ai/status');
+    return data.backends;
+  } catch {
+    return DEFAULT_AI_BACKENDS;
+  }
 }
 
 export async function requestAiCommitMessage(payload: {

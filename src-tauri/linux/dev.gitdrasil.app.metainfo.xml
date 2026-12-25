@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.gitdrasil.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0</project_license>
+  <name>Gitdrasil</name>
+  <summary>Open-source cross-platform visual Git client</summary>
+  <description>
+    <p>
+      Gitdrasil is an open-source visual Git client with a multi-lane commit graph,
+      smart 3-way merge conflict editor, repository snapshot browser, single-file
+      history summaries, GitHub/GitLab/Bitbucket/self-hosted integration,
+      customizable themes, and AI commit assistance.
+    </p>
+  </description>
+  <launchable type="desktop-id">Gitdrasil.desktop</launchable>
+  <icon type="stock">gitdrasil</icon>
+  <icon type="local">/usr/share/icons/hicolor/128x128/apps/gitdrasil.png</icon>
+  <icon type="remote" width="128" height="128">https://cesare-montresor.github.io/Gitdrasil/icon-128.png</icon>
+  <url type="homepage">https://cesare-montresor.github.io/Gitdrasil/</url>
+  <url type="bugtracker">https://github.com/cesare-montresor/Gitdrasil/issues</url>
+  <url type="vcs-browser">https://github.com/cesare-montresor/Gitdrasil</url>
+  <developer id="dev.gitdrasil">
+    <name>Gitdrasil Contributors</name>
+  </developer>
+  <categories>
+    <category>Development</category>
+    <category>RevisionControl</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.3.1" date="2026-12-24">
+      <description>
+        <p>Gitdrasil v0.3.1 cross-platform release.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-23">
+      <description>
+        <p>Gitdrasil v0.3.0 cross-platform release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

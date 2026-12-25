@@ -425,7 +425,7 @@ export const ReleaseCenter: React.FC<ReleaseCenterProps> = ({
             onClick={() =>
               copyCmd(
                 'tag-release',
-                'npm run version:sync && git checkout -B release && git push origin release'
+                'npm run version:sync && npm run version:verify && git push origin main'
               )
             }
             className="flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline"
@@ -440,14 +440,13 @@ export const ReleaseCenter: React.FC<ReleaseCenterProps> = ({
         </div>
 
         <pre className="p-3 rounded bg-[var(--surface-canvas)] border border-[var(--border-subtle)] font-mono text-[11.5px] text-[var(--text-primary)] leading-5 overflow-x-auto">
-{`# 1. Bump VERSION & CHANGELOG.md, sync manifests, and push to the "release" branch:
-npm run version:sync && git checkout -B release && git push origin release
-#    GitHub Actions compares VERSION against Git tags & GitHub Release assets:
-#    - Stops immediately if all artifacts for v<VERSION> are already published
-#    - Otherwise builds ONLY missing targets (.dmg, .exe, .msi, .deb, .rpm, .AppImage, .flatpak, .vsix)
-#    - Publishes tag, GitHub Release + CHANGELOG notes, Homebrew/AUR/Winget manifests,
-#      VS Code Marketplace / Open VSX (when PAT secrets are set), and GitHub Pages
-#      (project site + screenshots + docs + changelog + client-only /demo/ web app)
+{`# 1. Bump VERSION & CHANGELOG.md, sync manifests, commit, and push directly to main:
+npm run version:sync && npm run version:verify && git push origin main
+#    .github/workflows/main.yml runs CI and checks VERSION vs Git tags & Release assets:
+#    - Regular pushes to main: run CI + refresh GitHub Pages & web demo only
+#    - VERSION bump on main: automatically unleashes desktop builds (.exe, .msi, .deb,
+#      .rpm, .AppImage, .flatpak, .vsix), Git tag, GitHub Release, SHA256SUMS.txt,
+#      Homebrew/AUR/Winget manifests, VSCE/Open VSX, and GitHub Pages deployment
 
 # 2. Or build native installers / GitHub Pages site locally:
 ./scripts/build-release.sh            # macOS (.dmg) or Linux (.deb, .rpm, .AppImage, .flatpak)
@@ -463,9 +462,9 @@ npm run pages:build                   # Static GitHub Pages site + docs + live /
             </span>
           </div>
           <div className="px-3 py-2 flex items-center justify-between gap-4">
-            <span className="font-mono text-[var(--text-primary)]">.github/workflows/release.yml</span>
+            <span className="font-mono text-[var(--text-primary)]">.github/workflows/main.yml</span>
             <span className="text-[var(--text-muted)] text-right">
-              release-branch gatekeeper, incremental OS matrix, VSCE/Open VSX, Homebrew &amp; Pages
+              Single unified workflow on main: CI, version-bump release matrix, marketplaces &amp; Pages
             </span>
           </div>
           <div className="px-3 py-2 flex items-center justify-between gap-4">

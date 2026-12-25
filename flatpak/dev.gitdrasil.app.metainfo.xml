@@ -11,11 +11,15 @@
       Explore multi-lane commit graphs, resolve merge conflicts in a 3-way editor,
       preview the repository tree at any branch, tag, or commit, inspect summarized
       single-file change histories, and connect GitHub, GitLab, Bitbucket, or
-      self-hosted Git servers over OAuth2 and SSH.
+      self-hosted Git servers over Personal Access Tokens, OAuth2, and SSH.
     </p>
   </description>
   <launchable type="desktop-id">dev.gitdrasil.app.desktop</launchable>
-  <url type="homepage">https://github.com/gitdrasil/gitdrasil</url>
+  <icon type="stock">dev.gitdrasil.app</icon>
+  <icon type="remote" width="128" height="128">https://cesare-montresor.github.io/Gitdrasil/icon-128.png</icon>
+  <url type="homepage">https://cesare-montresor.github.io/Gitdrasil/</url>
+  <url type="bugtracker">https://github.com/cesare-montresor/Gitdrasil/issues</url>
+  <url type="vcs-browser">https://github.com/cesare-montresor/Gitdrasil</url>
   <developer id="dev.gitdrasil">
     <name>Gitdrasil Contributors</name>
   </developer>

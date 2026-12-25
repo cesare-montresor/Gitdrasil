@@ -121,6 +121,7 @@ function runSyncOrVerify(mode) {
     updateCargoVersion('src-tauri/Cargo.toml', version, dryRun),
     updateJsonVersion('vscode-extension/package.json', version, dryRun),
     updateMetainfoVersion('flatpak/dev.gitdrasil.app.metainfo.xml', version, dryRun),
+    updateMetainfoVersion('src-tauri/linux/dev.gitdrasil.app.metainfo.xml', version, dryRun),
   ];
 
   let mismatched = 0;
@@ -677,9 +678,144 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
       border: 1px solid var(--border);
       background: var(--surface);
     }
-    .compare-card h3 { margin: 0 0 10px; font-size: 17px; }
+    .compare-card h3 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
     .compare-card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14.5px; }
     .compare-card li { margin-bottom: 6px; }
+
+    /* Icon utilities */
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-lg { width: 20px; height: 20px; }
+    .icon-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .icon-frame {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .dl-group.is-detected .icon-frame {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+    }
+
+    /* Integrations & Providers Grid */
+    .integrations-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .integration-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 18px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      transition: border-color 160ms ease;
+    }
+    .integration-card:hover {
+      border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    }
+    .integration-card .icon-frame {
+      width: 38px;
+      height: 38px;
+      color: var(--text);
+    }
+    .integration-body { min-width: 0; }
+    .integration-body h3 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .integration-body p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Contact & Community Grid */
+    .contact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .contact-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 18px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      transition: border-color 160ms ease, transform 160ms ease;
+    }
+    .contact-card:hover {
+      border-color: var(--accent);
+      text-decoration: none;
+      transform: translateY(-1px);
+    }
+    .contact-card h3 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .contact-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .table-platform {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .table-platform .icon { color: var(--accent); }
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: none;
+      border: 0;
+      color: var(--accent);
+      cursor: pointer;
+      font: inherit;
+      padding: 0;
+    }
+    .theme-btn:hover { text-decoration: underline; }
+    .theme-btn .theme-icon-moon { display: none; }
+    html[data-theme="light"] .theme-btn .theme-icon-sun { display: none; }
+    html[data-theme="light"] .theme-btn .theme-icon-moon { display: inline-block; }
 
     /* Screenshots Bento */
     .shot-grid {
@@ -838,11 +974,14 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     .dl-cmd::-webkit-scrollbar { display: none; }
     .dl-copy {
       flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--muted);
       border-radius: 5px;
-      padding: 3px 7px;
+      padding: 3px 8px;
       font-size: 11px;
       font-weight: 500;
       cursor: pointer;
@@ -992,18 +1131,79 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   <link rel="icon" href="./favicon.ico?v=0.3.2" sizes="any" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=0.3.2" />`;
 
+  const svgIcon = (name, cls = 'icon') => {
+    const icons = {
+      // OS Families & Editor
+      windows: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.55L10.35 4.5v7.1H3V5.55zm8.25-1.18L21 3v8.6h-9.75V4.37zM3 12.5h7.35v7.1L3 18.55V12.5zm8.25 0H21V21l-9.75-1.37V12.5z"/></svg>`,
+      linux: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c-2.6 0-4.2 1.8-4.2 4.4 0 1.4.4 2.5.4 3.4 0 1.3-1.9 2.9-2.2 5.1-.2 1.5.5 2.7 1.8 3.1.9.3 1.9.1 2.7-.2.9.4 2.1.4 3 0 .8.3 1.8.5 2.7.2 1.3-.4 2-1.6 1.8-3.1-.3-2.2-2.2-3.8-2.2-5.1 0-.9.4-2 .4-3.4C16.2 4.8 14.6 3 12 3z"/><path d="M10.2 8.8c.5.5 1.1.8 1.8.8s1.3-.3 1.8-.8"/><circle cx="10.2" cy="6.8" r="0.6" fill="currentColor" stroke="none"/><circle cx="13.8" cy="6.8" r="0.6" fill="currentColor" stroke="none"/><path d="M9.2 19.2c-.8.7-1.6 1.3-2.4 1.3M14.8 19.2c.8.7 1.6 1.3 2.4 1.3"/></svg>`,
+      macos: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>`,
+      editor: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.58 2.24L8.96 10.1 4.12 6.46 2.5 7.45v9.1l1.62.99 4.84-3.64 8.62 7.86L21.5 19.9V4.1l-3.92-1.86zM17.5 16.58L11.73 12l5.77-4.58v9.16zM4.75 14.37V9.63L7.56 12l-2.81 2.37z"/></svg>`,
+      // Git Hosting & Integrations
+      github: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>`,
+      gitlab: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.65 14.39L12 22.13 1.35 14.39a.84.84 0 01-.3-.94l1.22-3.78 2.44-7.51A.42.42 0 014.82 2a.43.43 0 01.58 0 .42.42 0 01.11.18l2.44 7.49h8.1l2.44-7.51A.42.42 0 0118.6 2a.43.43 0 01.58 0 .42.42 0 01.11.18l2.44 7.51L23 13.45a.84.84 0 01-.35.94z"/></svg>`,
+      bitbucket: `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.65 3C2.3 3 2 3.3 2 3.65c0 .04.01.08.01.12l2.73 16.5c.07.42.43.73.85.73h13.05c.32 0 .59-.22.65-.54L22 3.77c.05-.36-.2-.7-.56-.75-.04-.01-.08-.01-.12-.02H2.65zM14.1 14.95H9.94L8.81 9.07h6.3l-1.01 5.88z"/></svg>`,
+      gitea: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h12v6a5 5 0 01-5 5H9a5 5 0 01-5-5V7z"/><path d="M16 9h2a2.5 2.5 0 010 5h-2"/><path d="M3 21h15"/><circle cx="10" cy="12" r="1.4"/><path d="M10 7v3.6"/></svg>`,
+      server: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>`,
+      key: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12l9-9"/><path d="M17 6l3 3"/><path d="M15 8l2 2"/></svg>`,
+      // UI, Navigation & Contact
+      play: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+      download: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+      book: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>`,
+      external: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+      copy: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`,
+      shield: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>`,
+      pkg: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4L7.55 4.24"/><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`,
+      globe: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>`,
+      monitor: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`,
+      history: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>`,
+      bug: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.88 1.88M14.12 3.88L16 2"/><path d="M9 7.13v-1a3.003 3.003 0 116 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 014-4h4a4 4 0 014 4v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>`,
+      pr: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 012 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>`,
+      message: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>`,
+      tag: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>`,
+      home: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`,
+      sun: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+      moon: `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>`,
+    };
+    return icons[name] || '';
+  };
+
+  const integrationsList = [
+    { icon: 'github', title: 'GitHub', desc: 'OAuth2, PAT, pull requests, issues, and private org repositories.' },
+    { icon: 'gitlab', title: 'GitLab & Self-Managed', desc: 'GitLab.com and private self-hosted instances with merge requests.' },
+    { icon: 'bitbucket', title: 'Bitbucket', desc: 'Cloud workspaces, repositories, and branch workflows.' },
+    { icon: 'gitea', title: 'Gitea & Forgejo', desc: 'First-class support for lightweight self-hosted Git forges.' },
+    { icon: 'server', title: 'Azure DevOps & Custom Git', desc: 'Connect any standard HTTPS or SSH Git server without restrictions.' },
+    { icon: 'key', title: 'SSH Keys & OS Keychain', desc: 'Ed25519/RSA key generation stored natively in OS credential managers.' },
+  ];
+
+  const renderIntegrationsGrid = () => `
+    <div class="integrations-grid">
+      ${integrationsList
+        .map(
+          (item) => `<div class="integration-card">
+            <span class="icon-frame">${svgIcon(item.icon, 'icon icon-lg')}</span>
+            <div class="integration-body">
+              <h3>${escapeHtml(item.title)}</h3>
+              <p>${escapeHtml(item.desc)}</p>
+            </div>
+          </div>`
+        )
+        .join('\n')}
+    </div>
+  `;
+
   const renderTopbar = (active) => `
     <header class="topbar">
       <div class="container topbar-inner">
         <a href="./index.html" class="brand"><img src="./logo-dark.svg?v=0.3.2" class="brand-logo-dark" alt="" width="40" height="40" /><img src="./logo-light.svg?v=0.3.2" class="brand-logo-light" alt="" width="40" height="40" /><span>Gitdrasil</span></a>
         <nav class="nav-links" aria-label="Primary">
           <a href="./index.html#screenshots" class="${active === 'home' ? 'active' : ''}">Screenshots</a>
-          <a href="./index.html#demo">Web Demo</a>
+          <a href="./index.html#integrations">Integrations</a>
+          <a href="./index.html#downloads">Downloads</a>
           <a href="./docs.html" class="${active === 'docs' ? 'active' : ''}">Docs</a>
           <a href="./changelog.html" class="${active === 'changelog' ? 'active' : ''}">Changelog</a>
-          <a href="./index.html#downloads">Downloads</a>
         </nav>
-        <a href="${hasWebDemo ? './demo/' : './index.html#downloads'}" class="btn-primary">${hasWebDemo ? 'Launch Web Demo' : `Download ${escapeHtml(tag)}`}</a>
+        <a href="${hasWebDemo ? './demo/' : './index.html#downloads'}" class="btn-primary">${svgIcon(hasWebDemo ? 'play' : 'download', 'icon')}<span>${hasWebDemo ? 'Launch Web Demo' : `Download ${escapeHtml(tag)}`}</span></a>
       </div>
     </header>
   `;
@@ -1011,15 +1211,16 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
   const renderFooter = () => `
     <footer>
       <div class="container footer-inner">
-        <div>Gitdrasil ${escapeHtml(tag)} · Open-source MPL-2.0 · Free for private &amp; public repositories · Built with React, TypeScript, Tauri v2 &amp; Rust</div>
+        <div class="icon-link">${svgIcon('shield', 'icon icon-sm')}<span>Gitdrasil ${escapeHtml(tag)} · Open-source MPL-2.0 · Free for private &amp; public repositories</span></div>
         <div class="footer-links">
-          <a href="./index.html">Home</a>
-          ${hasWebDemo ? '<a href="./demo/">Live Web Demo</a>' : ''}
-          <a href="./docs.html">Documentation</a>
-          <a href="./changelog.html">Changelog</a>
-          <a href="./releases.json">releases.json</a>
-          <a href="${escapeHtml(repoUrl)}">GitHub</a>
-          <button type="button" id="theme-toggle" style="background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:0;">Switch Light/Dark</button>
+          <a href="./index.html" class="icon-link">${svgIcon('home', 'icon icon-sm')}<span>Home</span></a>
+          ${hasWebDemo ? `<a href="./demo/" class="icon-link">${svgIcon('play', 'icon icon-sm')}<span>Web Demo</span></a>` : ''}
+          <a href="./docs.html" class="icon-link">${svgIcon('book', 'icon icon-sm')}<span>Docs</span></a>
+          <a href="./changelog.html" class="icon-link">${svgIcon('history', 'icon icon-sm')}<span>Changelog</span></a>
+          <a href="${escapeHtml(repoUrl)}" target="_blank" rel="noreferrer" class="icon-link">${svgIcon('pr', 'icon icon-sm')}<span>Contribute</span></a>
+          <a href="${escapeHtml(repoUrl)}/issues" target="_blank" rel="noreferrer" class="icon-link">${svgIcon('bug', 'icon icon-sm')}<span>Feedback &amp; Issues</span></a>
+          <a href="${escapeHtml(repoUrl)}/discussions" target="_blank" rel="noreferrer" class="icon-link">${svgIcon('message', 'icon icon-sm')}<span>Discussions</span></a>
+          <button type="button" id="theme-toggle" class="theme-btn">${svgIcon('sun', 'icon icon-sm theme-icon-sun')}${svgIcon('moon', 'icon icon-sm theme-icon-moon')}<span>Theme</span></button>
         </div>
       </div>
     </footer>
@@ -1059,10 +1260,10 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
     .join('\n');
 
   const osFamilyMeta = [
-    { os: 'windows', title: 'Windows', subtitle: 'Windows 10 / 11 · x64 & ARM64 installers' },
-    { os: 'linux', title: 'Linux', subtitle: 'Debian/Ubuntu, Fedora/RHEL, AppImage & Flatpak' },
-    { os: 'macos', title: 'macOS', subtitle: 'Apple Silicon & Intel universal bundle' },
-    { os: 'editor', title: 'Editor Extensions', subtitle: 'VS Code & Open VSX sidebar integration' },
+    { os: 'windows', icon: 'windows', title: 'Windows', subtitle: 'Windows 10 / 11 · x64 & ARM64 installers' },
+    { os: 'linux', icon: 'linux', title: 'Linux', subtitle: 'Debian/Ubuntu, Fedora/RHEL, AppImage & Flatpak' },
+    { os: 'macos', icon: 'macos', title: 'macOS', subtitle: 'Apple Silicon & Intel universal bundle' },
+    { os: 'editor', icon: 'editor', title: 'Editor Extensions', subtitle: 'VS Code & Open VSX sidebar integration' },
   ];
 
   const renderDownloadCard = (d) => {
@@ -1079,12 +1280,12 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
         <div class="dl-meta">
           <div class="dl-cmd-row">
             <code class="dl-cmd mono" title="${escapeHtml(d.cmd)}">${escapeHtml(d.cmd)}</code>
-            <button type="button" class="dl-copy" data-copy="${escapeHtml(d.cmd)}" aria-label="Copy install command">Copy</button>
+            <button type="button" class="dl-copy" data-copy="${escapeHtml(d.cmd)}" aria-label="Copy install command">${svgIcon('copy', 'icon icon-sm')}<span>Copy</span></button>
           </div>
           <div class="dl-file mono" title="${escapeHtml(d.file)}">${escapeHtml(d.file)}</div>
           ${d.sha256 ? `<div class="dl-sha mono" title="SHA-256: ${escapeHtml(d.sha256)}">SHA-256: ${escapeHtml(d.sha256.slice(0, 20))}…</div>` : ''}
         </div>
-        <a class="btn-primary dl-btn" href="${escapeHtml(d.url)}" title="Download ${escapeHtml(d.file)}">Download ${escapeHtml(shortExt)}</a>
+        <a class="btn-primary dl-btn" href="${escapeHtml(d.url)}" title="Download ${escapeHtml(d.file)}">${svgIcon('download', 'icon')}<span>Download ${escapeHtml(shortExt)}</span></a>
       </article>`;
   };
 
@@ -1095,6 +1296,7 @@ function generateGitHubPages(version, repoSlug, checksumsPath, notesPath, outDir
       return `<div class="dl-group" data-os-group="${escapeHtml(group.os)}">
         <div class="dl-group-head">
           <div class="dl-group-title-wrap">
+            <span class="icon-frame">${svgIcon(group.icon, 'icon icon-lg')}</span>
             <h3>${escapeHtml(group.title)}</h3>
             <span class="dl-group-badge mono">Detected OS</span>
           </div>
@@ -1143,11 +1345,11 @@ ${headIconsHtml}
         <div class="hero-actions">
           ${
             hasWebDemo
-              ? '<a href="./demo/" class="btn-primary">Launch Interactive Web Demo</a>'
-              : `<a href="#downloads" class="btn-primary">Download ${escapeHtml(tag)}</a>`
+              ? `<a href="./demo/" class="btn-primary">${svgIcon('play', 'icon')}<span>Launch Interactive Web Demo</span></a>`
+              : `<a href="#downloads" class="btn-primary">${svgIcon('download', 'icon')}<span>Download ${escapeHtml(tag)}</span></a>`
           }
-          <a href="#downloads" class="btn-secondary">Download Desktop Installers</a>
-          <a href="./docs.html" class="btn-secondary">Read Documentation</a>
+          <a href="#downloads" class="btn-secondary">${svgIcon('download', 'icon')}<span>Download Desktop Installers</span></a>
+          <a href="./docs.html" class="btn-secondary">${svgIcon('book', 'icon')}<span>Read Documentation</span></a>
         </div>
         ${
           heroShot && heroShot.exists
@@ -1166,11 +1368,24 @@ ${headIconsHtml}
             <h2>Interface &amp; Core Capabilities</h2>
             <p>Click any screenshot to inspect full-size. Every workspace view runs identically across desktop and web.</p>
           </div>
-          <a href="./docs.html#workflows" class="mono" style="font-size:13px;">Explore full workflow docs &rarr;</a>
+          <a href="./docs.html#workflows" class="mono icon-link" style="font-size:13px;">${svgIcon('book', 'icon icon-sm')}<span>Explore full workflow docs &rarr;</span></a>
         </div>
         <div class="shot-grid">
           ${galleryHtml}
         </div>
+      </div>
+    </section>
+
+    <section class="block" id="integrations">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Git Providers &amp; Ecosystem Integrations</h2>
+            <p>Connect cloud or self-hosted repositories via OAuth2, Personal Access Tokens, and native SSH keychains — plus our VS Code sidebar extension.</p>
+          </div>
+          <a href="./docs.html#providers" class="mono icon-link" style="font-size:13px;">${svgIcon('key', 'icon icon-sm')}<span>Provider &amp; SSH setup guide &rarr;</span></a>
+        </div>
+        ${renderIntegrationsGrid()}
       </div>
     </section>
 
@@ -1184,7 +1399,7 @@ ${headIconsHtml}
               3-way conflict resolution, snapshots, file history, and Theme Studio directly on GitHub Pages with zero backend.
             </p>
           </div>
-          ${hasWebDemo ? '<a href="./demo/" target="_blank" rel="noreferrer" class="btn-secondary">Open Fullscreen Demo &nearr;</a>' : ''}
+          ${hasWebDemo ? `<a href="./demo/" target="_blank" rel="noreferrer" class="btn-secondary">${svgIcon('external', 'icon')}<span>Open Fullscreen Demo</span></a>` : ''}
         </div>
 
         <div class="demo-shell">
@@ -1193,9 +1408,9 @@ ${headIconsHtml}
             <div style="display:flex;gap:10px;align-items:center;">
               ${
                 hasWebDemo
-                  ? `<button type="button" id="load-inline-demo" class="btn-primary" style="padding:6px 14px;font-size:13px;">Load Interactive Demo</button>
-                     <a href="./demo/" class="btn-secondary" style="padding:6px 14px;font-size:13px;">Fullscreen</a>`
-                  : `<a href="${escapeHtml(releaseUrl)}" class="btn-secondary" style="padding:6px 14px;font-size:13px;">View Release</a>`
+                  ? `<button type="button" id="load-inline-demo" class="btn-primary" style="padding:6px 14px;font-size:13px;">${svgIcon('play', 'icon icon-sm')}<span>Load Interactive Demo</span></button>
+                     <a href="./demo/" class="btn-secondary" style="padding:6px 14px;font-size:13px;">${svgIcon('external', 'icon icon-sm')}<span>Fullscreen</span></a>`
+                  : `<a href="${escapeHtml(releaseUrl)}" class="btn-secondary" style="padding:6px 14px;font-size:13px;">${svgIcon('tag', 'icon icon-sm')}<span>View Release</span></a>`
               }
             </div>
           </div>
@@ -1208,8 +1423,8 @@ ${headIconsHtml}
               </p>
               ${
                 hasWebDemo
-                  ? '<button type="button" id="load-inline-demo-cta" class="btn-primary">Start Interactive Web Demo</button>'
-                  : `<a href="#downloads" class="btn-primary">Download Native App</a>`
+                  ? `<button type="button" id="load-inline-demo-cta" class="btn-primary">${svgIcon('play', 'icon')}<span>Start Interactive Web Demo</span></button>`
+                  : `<a href="#downloads" class="btn-primary">${svgIcon('download', 'icon')}<span>Download Native App</span></a>`
               }
             </div>
           </div>
@@ -1217,7 +1432,7 @@ ${headIconsHtml}
 
         <div class="compare-grid">
           <div class="compare-card">
-            <h3>Web Demo (GitHub Pages — Client-Only)</h3>
+            <h3><span class="icon-frame">${svgIcon('globe', 'icon')}</span><span>Web Demo (GitHub Pages — Client-Only)</span></h3>
             <ul>
               <li>Runs completely inside the browser using the built-in in-memory Git engine.</li>
               <li>Full commit graph, right-click ref menus, snapshot browser, file history, 3-way merge editor, and Theme Studio.</li>
@@ -1225,7 +1440,7 @@ ${headIconsHtml}
             </ul>
           </div>
           <div class="compare-card">
-            <h3>Native Desktop App (Tauri v2 + Rust) &amp; VS Code Extension</h3>
+            <h3><span class="icon-frame">${svgIcon('monitor', 'icon')}</span><span>Native Desktop App (Tauri v2 + Rust) &amp; VS Code Extension</span></h3>
             <ul>
               <li><strong style="color:var(--text);">Free for private &amp; commercial repos</strong> — full MPL-2.0 open source with no Pro paywall, no forced account, and no seat limits.</li>
               <li>Operates directly on real local Git repositories via libgit2 and native OS filesystem dialogs.</li>
@@ -1242,12 +1457,12 @@ ${headIconsHtml}
         <div class="section-head">
           <div>
             <h2>Download Gitdrasil ${escapeHtml(tag)}</h2>
-            <p>100% free for private, personal, and commercial repositories. Built automatically on the <code class="mono">release</code> branch with verified SHA-256 checksums.</p>
+            <p>100% free for private, personal, and commercial repositories. Built automatically from <code class="mono">main</code> on every version bump with verified SHA-256 checksums.</p>
           </div>
-          <div style="display:flex;gap:16px;font-size:13.5px;">
-            <a href="${escapeHtml(baseUrl)}/SHA256SUMS.txt" class="mono">SHA256SUMS.txt</a>
-            <a href="${escapeHtml(baseUrl)}/package-manifests.zip" class="mono">Homebrew / AUR / Winget</a>
-            <a href="${escapeHtml(releaseUrl)}">All Release Assets &rarr;</a>
+          <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13.5px;">
+            <a href="${escapeHtml(baseUrl)}/SHA256SUMS.txt" class="mono icon-link">${svgIcon('shield', 'icon icon-sm')}<span>SHA256SUMS.txt</span></a>
+            <a href="${escapeHtml(baseUrl)}/package-manifests.zip" class="mono icon-link">${svgIcon('pkg', 'icon icon-sm')}<span>Homebrew / AUR / Winget</span></a>
+            <a href="${escapeHtml(releaseUrl)}" class="icon-link">${svgIcon('tag', 'icon icon-sm')}<span>All Release Assets &rarr;</span></a>
           </div>
         </div>
 
@@ -1264,10 +1479,55 @@ ${headIconsHtml}
             <h2>What’s New in ${escapeHtml(tag)}</h2>
             <p>Extracted automatically from <code class="mono">CHANGELOG.md</code> upon release.</p>
           </div>
-          <a href="./changelog.html" style="font-size:14px;">Read Full Changelog &rarr;</a>
+          <a href="./changelog.html" class="icon-link" style="font-size:14px;">${svgIcon('history', 'icon icon-sm')}<span>Read Full Changelog &rarr;</span></a>
         </div>
         <div class="prose" style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;">
           ${markdownToBasicHtml(notes)}
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="contact">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Contribute, Feedback &amp; Community</h2>
+            <p>Gitdrasil is open source under MPL-2.0. Contribute to the main repository, share feedback or report bugs on GitHub Issues, or join community discussions.</p>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <a href="${escapeHtml(repoUrl)}" target="_blank" rel="noreferrer" class="btn-secondary">${svgIcon('pr', 'icon')}<span>Contribute on GitHub</span></a>
+            <a href="${escapeHtml(repoUrl)}/issues" target="_blank" rel="noreferrer" class="btn-secondary">${svgIcon('bug', 'icon')}<span>Feedback &amp; Issues</span></a>
+          </div>
+        </div>
+        <div class="contact-grid">
+          <a href="${escapeHtml(repoUrl)}" target="_blank" rel="noreferrer" class="contact-card">
+            <span class="icon-frame">${svgIcon('pr', 'icon icon-lg')}</span>
+            <div>
+              <h3>Contribute</h3>
+              <p>Fork the main Gitdrasil repository, browse source code, and open pull requests.</p>
+            </div>
+          </a>
+          <a href="${escapeHtml(repoUrl)}/issues" target="_blank" rel="noreferrer" class="contact-card">
+            <span class="icon-frame">${svgIcon('bug', 'icon icon-lg')}</span>
+            <div>
+              <h3>Feedback &amp; Issues</h3>
+              <p>Report bugs, OS installer problems, or suggest features on the issue tracker.</p>
+            </div>
+          </a>
+          <a href="${escapeHtml(repoUrl)}/discussions" target="_blank" rel="noreferrer" class="contact-card">
+            <span class="icon-frame">${svgIcon('message', 'icon icon-lg')}</span>
+            <div>
+              <h3>Discussions &amp; Contact</h3>
+              <p>Ask questions, share custom themes, and talk with maintainers.</p>
+            </div>
+          </a>
+          <a href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer" class="contact-card">
+            <span class="icon-frame">${svgIcon('tag', 'icon icon-lg')}</span>
+            <div>
+              <h3>Releases &amp; Checksums</h3>
+              <p>Inspect tagged versions, package manifests, and SHA-256 sums.</p>
+            </div>
+          </a>
         </div>
       </div>
     </section>
@@ -1307,9 +1567,10 @@ ${headIconsHtml}
         btn.addEventListener('click', function () {
           var text = btn.getAttribute('data-copy') || '';
           if (!text || !navigator.clipboard) return;
+          var label = btn.querySelector('span');
           navigator.clipboard.writeText(text).then(function () {
-            btn.textContent = 'Copied';
-            setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+            if (label) label.textContent = 'Copied';
+            setTimeout(function () { if (label) label.textContent = 'Copy'; }, 1400);
           });
         });
       });
@@ -1356,7 +1617,7 @@ ${headIconsHtml}
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Documentation — Gitdrasil ${escapeHtml(tag)}</title>
-  <meta name="description" content="Installation guides, Git provider setup, workflows, VS Code extension, and release-branch automation docs for Gitdrasil ${escapeHtml(tag)}." />
+  <meta name="description" content="Installation guides, Git provider setup, workflows, VS Code extension, and automated main-branch release pipeline docs for Gitdrasil ${escapeHtml(tag)}." />
 ${headIconsHtml}
   <style>${sharedCss}</style>
 </head>
@@ -1372,6 +1633,10 @@ ${headIconsHtml}
       <a href="#workflows">04. Core Workflows</a>
       <a href="#providers">05. Git Providers &amp; SSH</a>
       <a href="#release-pipeline">06. Release Automation</a>
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:4px;">
+        <a href="${escapeHtml(repoUrl)}" target="_blank" rel="noreferrer" class="icon-link">${svgIcon('pr', 'icon icon-sm')}<span>Contribute</span></a>
+        <a href="${escapeHtml(repoUrl)}/issues" target="_blank" rel="noreferrer" class="icon-link">${svgIcon('bug', 'icon icon-sm')}<span>Feedback &amp; Issues</span></a>
+      </div>
     </aside>
 
     <article class="prose">
@@ -1380,7 +1645,7 @@ ${headIconsHtml}
         Complete user and maintainer guide for <strong>Gitdrasil ${escapeHtml(tag)}</strong> —
         licensed under <strong>MPL-2.0</strong> and <strong>100% free for private, commercial, and self-hosted repositories</strong>.
         This documentation, the live <a href="./demo/">client-side web demo</a>, and the <a href="./changelog.html">changelog</a>
-        are rebuilt and published automatically whenever a new version lands on the <code>release</code> branch.
+        are rebuilt and published automatically on pushes to <code>main</code> via <code>.github/workflows/main.yml</code>.
       </p>
 
       <h2 id="quickstart">01. Quick Start &amp; Web Demo</h2>
@@ -1400,12 +1665,13 @@ npm run dev          # Opens workbench at http://localhost:3000</code></pre>
           <tr><th>Platform</th><th>Package</th><th>Install Command</th></tr>
         </thead>
         <tbody>
-          <tr><td>macOS Universal</td><td><code>Gitdrasil-macos-universal.dmg</code></td><td>Open <code>.dmg</code> and drag to Applications (or use Homebrew Cask <code>gitdrasil.rb</code>)</td></tr>
-          <tr><td>Windows x64</td><td><code>Gitdrasil-windows-x64-setup.exe</code> / <code>.msi</code></td><td>Run installer or <code>msiexec /i Gitdrasil-windows-x64.msi</code></td></tr>
-          <tr><td>Debian / Ubuntu / Mint</td><td><code>Gitdrasil-linux-x64.deb</code></td><td><code>sudo apt install ./Gitdrasil-linux-x64.deb</code></td></tr>
-          <tr><td>Fedora / RHEL / openSUSE</td><td><code>Gitdrasil-linux-x64.rpm</code></td><td><code>sudo dnf install ./Gitdrasil-linux-x64.rpm</code></td></tr>
-          <tr><td>Universal Linux</td><td><code>Gitdrasil-linux-x64.AppImage</code></td><td><code>chmod +x Gitdrasil-linux-x64.AppImage &amp;&amp; ./Gitdrasil-linux-x64.AppImage</code></td></tr>
-          <tr><td>Linux Flatpak (Sandboxed)</td><td><code>Gitdrasil-linux-x64.flatpak</code></td><td><code>flatpak install --user ./Gitdrasil-linux-x64.flatpak &amp;&amp; flatpak run dev.gitdrasil.app</code></td></tr>
+          <tr><td><span class="table-platform">${svgIcon('macos', 'icon')}<span>macOS Universal</span></span></td><td><code>Gitdrasil-macos-universal.dmg</code></td><td>Open <code>.dmg</code> and drag to Applications (or use Homebrew Cask <code>gitdrasil.rb</code>)</td></tr>
+          <tr><td><span class="table-platform">${svgIcon('windows', 'icon')}<span>Windows x64</span></span></td><td><code>Gitdrasil-windows-x64-setup.exe</code> / <code>.msi</code></td><td>Run installer or <code>msiexec /i Gitdrasil-windows-x64.msi</code></td></tr>
+          <tr><td><span class="table-platform">${svgIcon('windows', 'icon')}<span>Windows ARM64</span></span></td><td><code>Gitdrasil-windows-arm64-setup.exe</code></td><td>Run ARM64 NSIS installer</td></tr>
+          <tr><td><span class="table-platform">${svgIcon('linux', 'icon')}<span>Debian / Ubuntu / Mint</span></span></td><td><code>Gitdrasil-linux-x64.deb</code></td><td><code>sudo apt install ./Gitdrasil-linux-x64.deb</code></td></tr>
+          <tr><td><span class="table-platform">${svgIcon('linux', 'icon')}<span>Fedora / RHEL / openSUSE</span></span></td><td><code>Gitdrasil-linux-x64.rpm</code></td><td><code>sudo dnf install ./Gitdrasil-linux-x64.rpm</code></td></tr>
+          <tr><td><span class="table-platform">${svgIcon('linux', 'icon')}<span>Universal Linux</span></span></td><td><code>Gitdrasil-linux-x64.AppImage</code></td><td><code>chmod +x Gitdrasil-linux-x64.AppImage &amp;&amp; ./Gitdrasil-linux-x64.AppImage</code></td></tr>
+          <tr><td><span class="table-platform">${svgIcon('linux', 'icon')}<span>Linux Flatpak</span></span></td><td><code>Gitdrasil-linux-x64.flatpak</code></td><td><code>flatpak install --user ./Gitdrasil-linux-x64.flatpak &amp;&amp; flatpak run dev.gitdrasil.app</code></td></tr>
         </tbody>
       </table>
       <p>Verify every downloaded installer using <code>SHA256SUMS.txt</code>:</p>
@@ -1433,25 +1699,26 @@ sha256sum -c --ignore-missing SHA256SUMS.txt</code></pre>
         Connect GitHub, GitLab, Bitbucket, Gitea, Forgejo, Azure DevOps, or any self-hosted Git instance using OAuth2,
         Personal Access Tokens, and generated Ed25519/RSA SSH keys with one-click public key upload.
       </p>
+      <div style="margin:20px 0 8px;">${renderIntegrationsGrid()}</div>
 
-      <h2 id="release-pipeline">06. Release-Branch Automation</h2>
+      <h2 id="release-pipeline">06. Unified CI &amp; Release Automation</h2>
       <p>
-        Releases are governed by the root <code>VERSION</code> file and <code>CHANGELOG.md</code>, triggered on pushes to the
-        <code>release</code> branch:
+        A single workflow (<code>.github/workflows/main.yml</code>) governs CI, GitHub Pages, and full cross-platform releases directly on <code>main</code>,
+        driven by the root <code>VERSION</code> file and <code>CHANGELOG.md</code>:
       </p>
       <pre><code># 1. Update VERSION and CHANGELOG.md
 npm run version:sync
 git add VERSION CHANGELOG.md package.json src-tauri/ vscode-extension/ flatpak/
 git commit -m "chore(release): prepare v${escapeHtml(version)}"
 
-# 2. Push to the release branch
-git checkout -B release
-git push origin release</code></pre>
+# 2. Push directly to main
+git push origin main</code></pre>
       <p>
-        The workflow inspects existing Git tags and GitHub Release assets first. If everything for <code>v${escapeHtml(version)}</code>
-        is already published, it stops cleanly without wasting CI minutes; otherwise it builds only the missing platform packages,
-        generates Homebrew/AUR/Winget manifests, publishes to VS Code Marketplace &amp; Open VSX (when <code>VSCE_PAT</code> /
-        <code>OVSX_PAT</code> secrets are configured), and redeploys this GitHub Pages site, docs, changelog, and web demo.
+        On every push to <code>main</code>, the workflow runs CI validation and compares <code>VERSION</code> against existing Git tags and GitHub Release assets.
+        When a version bump (or missing asset) is detected, it automatically unleashes the full build chain—building desktop installers and the VS Code <code>.vsix</code>,
+        tagging <code>v${escapeHtml(version)}</code>, generating <code>SHA256SUMS.txt</code> and Homebrew/AUR/Winget manifests, publishing to VS Code Marketplace &amp; Open VSX
+        (when <code>VSCE_PAT</code> / <code>OVSX_PAT</code> secrets are configured), and deploying this GitHub Pages site, docs, changelog, and web demo.
+        Regular commits to <code>main</code> without a version bump skip desktop builds and simply refresh GitHub Pages.
       </p>
     </article>
   </div>
@@ -1476,9 +1743,9 @@ ${headIconsHtml}
 
   <main class="container" style="padding:48px 24px 72px;">
     <div class="meta-line">
-      <span class="mono">Latest: ${escapeHtml(tag)}</span>
+      <span class="mono icon-link">${svgIcon('history', 'icon icon-sm')}<span>Latest: ${escapeHtml(tag)}</span></span>
       <span aria-hidden="true">·</span>
-      <a href="${escapeHtml(releaseUrl)}">View on GitHub Releases</a>
+      <a href="${escapeHtml(releaseUrl)}" class="icon-link">${svgIcon('tag', 'icon icon-sm')}<span>View on GitHub Releases</span></a>
     </div>
     <article class="prose" style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:32px;">
       ${markdownToBasicHtml(fullChangelog)}
